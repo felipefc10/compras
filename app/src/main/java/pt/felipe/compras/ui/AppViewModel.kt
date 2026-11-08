@@ -231,13 +231,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Typed correction of the count at home (undo restores the old number). */
+    fun correctStock(item: Item, n: Int) {
+        val before = item.stock ?: 0
+        if (n == before) return
+        setStock(item, n)
+        say("${item.name}: corrigido para $n em casa") { setStock(item, before) }
+    }
+
     fun setStock(item: Item, n: Int) = patch(item.id, mapOf("stock" to n.coerceIn(0, 999), "snoozed" to false))
-    fun setMin(item: Item, n: Int) = patch(item.id, mapOf("minStock" to n.coerceIn(0, 99), "buyTo" to (item.buyTo.takeIf { it > n } ?: 0)))
-    fun setBuyTo(item: Item, n: Int) = patch(item.id, mapOf("buyTo" to if (n <= item.minStock) 0 else n.coerceAtMost(99)))
-    fun setMinBuyTo(item: Item, min: Int, to: Int) = patch(item.id, mapOf("minStock" to min, "buyTo" to if (to > min) to else 0))
+    fun setMin(item: Item, n: Int) = patch(item.id, mapOf("minStock" to n.coerceIn(0, 99)))
 
     fun track(item: Item) = patch(item.id, mapOf("stock" to (item.stock ?: 0)))
-    fun untrack(item: Item) = patch(item.id, mapOf("stock" to null, "minStock" to 0, "buyTo" to 0, "snoozed" to false))
+    fun untrack(item: Item) = patch(item.id, mapOf("stock" to null, "minStock" to 0, "snoozed" to false))
 
     /** Starts tracking an item by name (creating it, off the list, if it doesn't exist). Returns its id. */
     fun trackByName(raw: String, existing: Item? = null): String? {
@@ -286,18 +292,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (ean.isNotBlank() && ean !in item.eans) patch(item.id, mapOf("eans" to item.eans + ean))
     }
 
-    /** Gastei / Arrumei / Lista from a scan at home. Counts are increments; an untracked item starts being tracked. */
-    fun homeAction(item: Item, action: pt.felipe.compras.logic.HomeAction, n: Int = 1) {
-        when (action) {
-            pt.felipe.compras.logic.HomeAction.USED -> if ((item.stock ?: 0) >= n) adjustStock(item, -n)
-            pt.felipe.compras.logic.HomeAction.STORED -> adjustStock(item.copy(stock = item.stock ?: 0), n)
-            pt.felipe.compras.logic.HomeAction.TO_LIST -> if (!item.onList) add(item.name, item) else say("${item.name} já está na lista")
-        }
+    /** A scan at home means one pack used up. Undo in the toast. An untracked item starts being tracked at 0. */
+    fun usedOne(item: Item) {
+        if ((item.stock ?: 0) > 0) { adjustStock(item, -1); return }
+        val fields = mutableMapOf<String, Any?>("used" to (item.used + System.currentTimeMillis()).takeLast(40))
+        if (item.stock == null) fields["stock"] = 0
+        patch(item.id, fields)
+        say("${item.name}: 0 em casa" + if (item.minStock > 0 && !item.onList) " · vai para a lista" else "")
     }
 
-    /** +1 without a toast, for continuous put-away scanning. */
-    fun storeQuietly(itemId: String, n: Int = 1) =
-        patch(itemId, mapOf("stock" to FieldValue.increment(n.toLong()), "snoozed" to false))
+    /**
+     * Put-away: the [n]-th pack of this item scanned in this session. Packs the purchase already counted
+     * ("Terminar compras" or a receipt today) are only confirmed; extra ones are added. Returns true if added.
+     */
+    fun putAway(item: Item, n: Int): Boolean {
+        val now = System.currentTimeMillis()
+        if (!pt.felipe.compras.logic.putAwayAdds(item, n, now)) return false
+        patch(item.id, mapOf("stock" to FieldValue.increment(1), "snoozed" to false, "lastBought" to now, "lastBoughtQty" to n))
+        return true
+    }
+
+    /** Several packs of one item at once (an unknown code linked after put-away). Returns how many were added. */
+    fun putAwayMany(item: Item, n: Int): Int {
+        val now = System.currentTimeMillis()
+        val add = n - pt.felipe.compras.logic.alreadyCounted(item, now)
+        if (add <= 0) return 0
+        patch(item.id, mapOf("stock" to FieldValue.increment(add.toLong()), "snoozed" to false, "lastBought" to now, "lastBoughtQty" to n))
+        return add
+    }
 
     /** Creates an item at home from a scanned product that matched nothing. Returns its id. */
     fun createFromScan(name: String, ean: String): String {
@@ -444,7 +466,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val patches = byItem.mapNotNull { (iid, rs) ->
             val item = item(iid) ?: return@mapNotNull null
             val qty = rs.sumOf { it.qty }
-            val already = if (now - item.lastBought < 24 * 3600_000L) item.lastBoughtQty else 0
+            val already = pt.felipe.compras.logic.alreadyCounted(item, now)
             val f = mutableMapOf<String, Any?>(
                 "aliases" to (item.aliases + rs.map { nameKey(it.text) }).distinct().takeLast(20),
                 "lastBought" to now, "lastBoughtQty" to qty,

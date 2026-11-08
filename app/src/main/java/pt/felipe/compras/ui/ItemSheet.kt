@@ -66,7 +66,6 @@ import pt.felipe.compras.data.Seed
 import pt.felipe.compras.data.nameKey
 import pt.felipe.compras.logic.eur
 import pt.felipe.compras.logic.priceAt
-import pt.felipe.compras.logic.stockTarget
 
 /** Saves [value] shortly after typing stops, and once more when it leaves the screen, so nothing typed is lost. */
 @Composable
@@ -277,7 +276,7 @@ fun ago(t: Long): String {
     }
 }
 
-/** Count at home, the minimum that puts it on the list, and how many to top up to. */
+/** Count at home and the minimum that puts it on the list. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StockSection(vm: AppViewModel, item: Item) {
@@ -302,8 +301,7 @@ private fun StockSection(vm: AppViewModel, item: Item) {
         }
     }
     line("Tenho", "embalagens em casa", stock) { vm.setStock(item, it) }
-    line("Mínimo", if (item.minStock == 0) "sem mínimo: nunca entra sozinho na lista" else "abaixo disto vai para a lista", item.minStock) { vm.setMin(item, it) }
-    if (item.minStock > 0) line("Comprar até", "ao comprar, ficar com ${stockTarget(item)}", stockTarget(item)) { vm.setBuyTo(item, it) }
+    line("Mínimo", if (item.minStock == 0) "sem mínimo: nunca entra sozinho na lista" else "abaixo disto vai para a lista e compras ${item.minStock}", item.minStock) { vm.setMin(item, it) }
     StockSuggestion(vm, item)
     TextButton(onClick = { vm.untrack(item) }, modifier = Modifier.padding(top = 4.dp)) { Text("Deixar de controlar", color = p.muted) }
 }

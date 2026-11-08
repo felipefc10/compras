@@ -15,7 +15,6 @@ import androidx.compose.ui.unit.Dp
 import pt.felipe.compras.logic.isLow
 import pt.felipe.compras.logic.plannedQty
 import pt.felipe.compras.logic.cartCount
-import pt.felipe.compras.logic.stockTarget
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -130,7 +129,6 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
         onText = { rows, uri -> receiptRows = rows; receiptImage = uri; receiptFrom = "foto"; receipt = pt.felipe.compras.logic.parseReceipt(rows) },
         onError = { vm.say(it) },
     )
-    var homeHit by remember { mutableStateOf<Item?>(null) }
     var linkQueue by remember { mutableStateOf<List<Triple<String, Int, Boolean>>>(emptyList()) } // barcode, packs, from put-away
     val focusMgr = LocalFocusManager.current
     val keyboardCtl = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -217,11 +215,11 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
             receipt = null
         }
     }
-    if (homeScanning) BarcodeScanner(title = "Em casa: lê o código", onClose = { homeScanning = false }, onResult = { ean ->
+    if (homeScanning) BarcodeScanner(title = "Gastei: lê o código", onClose = { homeScanning = false }, onResult = { ean ->
         homeScanning = false
         scope.launch {
             val (item, _) = vm.lookupHome(ean)
-            if (item != null) homeHit = item else linkQueue = listOf(Triple(ean, 1, false))
+            if (item != null) vm.usedOne(item) else linkQueue = listOf(Triple(ean, 1, false))
         }
     })
     if (putAway) PutAwayScanner(vm, snap.items) { unknown ->
@@ -232,13 +230,12 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
         LinkHomeSheet(vm, ean, n, snap.items) { item ->
             linkQueue = linkQueue.drop(1)
             if (item != null) {
-                if (fromPutAway) { vm.storeQuietly(item.id, n); vm.say("${item.name}: +$n em casa") }
-                else homeHit = item
+                if (fromPutAway) {
+                    val added = vm.putAwayMany(snap.items.firstOrNull { it.id == item.id } ?: item, n)
+                    vm.say(if (added > 0) "${item.name}: +$added em casa" else "${item.name}: já contado nas compras")
+                } else vm.usedOne(snap.items.firstOrNull { it.id == item.id } ?: item)
             }
         }
-    }
-    homeHit?.let { hit ->
-        HomeScanSheet(vm, snap.items.firstOrNull { it.id == hit.id } ?: hit, null) { homeHit = null }
     }
     newItem?.let { name ->
         NewItemSheet(vm, name, snap.items, markets, market, forStock = newStock) { newItem = null }

@@ -25,7 +25,6 @@ class LaterTest {
         assertEquals(null, usePerWeek(listOf(now - day, now), now))
         val fourPerWeek = (0 until 8).map { now - it * day * 7 / 4 } // 8 uses over two weeks
         assertEquals(4.0, usePerWeek(fourPerWeek, now)!!, 0.6)
-        val (min, to) = suggestStock(Item("i", "Leite", "leite", used = fourPerWeek), now)!!
-        assertEquals(2, min); assertEquals(6, to)
+        assertEquals(4, suggestStock(Item("i", "Leite", "leite", used = fourPerWeek), now))
     }
 }

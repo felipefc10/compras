@@ -61,8 +61,6 @@ data class Item(
     val stock: Int? = null,
     /** Below this the item goes on the list by itself (0 = no minimum). */
     val minStock: Int = 0,
-    /** When buying, top up to this many (0 = up to the minimum). */
-    val buyTo: Int = 0,
     /** Packs in the cart (0 = the planned quantity). */
     val cartQty: Int = 0,
     /** Put on the list by the stock rule (shows why). */
@@ -127,7 +125,7 @@ fun Item.toMap(): Map<String, Any?> = mapOf(
     "products" to products.mapValues { it.value.toMap() },
     "onList" to onList, "inCart" to inCart, "cartAt" to cartAt, "addedAt" to addedAt,
     "lastBought" to lastBought, "updatedAt" to updatedAt,
-    "stock" to stock, "minStock" to minStock, "buyTo" to buyTo, "cartQty" to cartQty,
+    "stock" to stock, "minStock" to minStock, "cartQty" to cartQty,
     "autoAdded" to autoAdded, "snoozed" to snoozed, "eans" to eans,
     "aliases" to aliases, "lastBoughtQty" to lastBoughtQty, "used" to used,
     "history" to history.map { mapOf("m" to it.market, "t" to it.at, "p" to it.price) },
@@ -142,7 +140,7 @@ fun itemFrom(id: String, m: Map<String, Any?>): Item = Item(
         ?.mapNotNull { (k, v) -> if (k is String && v is Map<*, *>) k to entryFrom(v) else null }?.toMap() ?: emptyMap(),
     onList = m["onList"].bool(), inCart = m["inCart"].bool(), cartAt = m["cartAt"].lng(),
     addedAt = m["addedAt"].lng(), lastBought = m["lastBought"].lng(), updatedAt = m["updatedAt"].lng(),
-    stock = (m["stock"] as? Number)?.toInt()?.coerceAtLeast(0), minStock = m["minStock"].lng().toInt(), buyTo = m["buyTo"].lng().toInt(),
+    stock = (m["stock"] as? Number)?.toInt()?.coerceAtLeast(0), minStock = m["minStock"].lng().toInt(),
     cartQty = m["cartQty"].lng().toInt(), autoAdded = m["autoAdded"].bool(), snoozed = m["snoozed"].bool(),
     eans = (m["eans"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
     aliases = (m["aliases"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),

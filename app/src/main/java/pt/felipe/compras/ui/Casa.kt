@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -145,7 +146,7 @@ private fun StockGroup(title: String, hint: String?, list: List<Item>, warn: Boo
             HorizontalDivider(color = p.line)
             list.forEachIndexed { i, it ->
                 if (i > 0) HorizontalDivider(color = p.line)
-                StockRow(it, onMinus = { vm.adjustStock(it, -1) }, onPlus = { vm.adjustStock(it, +1) }, onOpen = { onOpen(it.id) })
+                StockRow(it, onMinus = { vm.adjustStock(it, -1) }, onPlus = { vm.adjustStock(it, +1) }, onOpen = { onOpen(it.id) }, onSet = { n -> vm.correctStock(it, n) })
             }
             HorizontalDivider(color = p.line)
         }
@@ -153,10 +154,12 @@ private fun StockGroup(title: String, hint: String?, list: List<Item>, warn: Boo
 }
 
 @Composable
-private fun StockRow(item: Item, onMinus: () -> Unit, onPlus: () -> Unit, onOpen: () -> Unit) {
+private fun StockRow(item: Item, onMinus: () -> Unit, onPlus: () -> Unit, onOpen: () -> Unit, onSet: (Int) -> Unit) {
     val p = LocalPalette.current
     val n = item.stock ?: 0
     val low = isLow(item)
+    var fixing by remember { mutableStateOf(false) }
+    if (fixing) CountDialog(item.name, n, onDismiss = { fixing = false }) { onSet(it); fixing = false }
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).clickable(onClick = onOpen).padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 8.dp)) {
             Text(item.name, fontSize = 17.sp, fontWeight = FontWeight.Medium, color = p.ink)
@@ -174,10 +177,42 @@ private fun StockRow(item: Item, onMinus: () -> Unit, onPlus: () -> Unit, onOpen
         RoundButton("−", enabled = n > 0, label = "Gastei 1 ${item.name}", onClick = onMinus)
         Text(
             "$n", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 28.sp, color = if (low) p.warn else p.ink,
-            textAlign = TextAlign.Center, modifier = Modifier.width(44.dp).semantics { contentDescription = "$n em casa" },
+            textAlign = TextAlign.Center,
+            // Tap the number to type the real count when it's wrong.
+            modifier = Modifier.width(48.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { fixing = true }
+                .padding(vertical = 6.dp).semantics { contentDescription = "$n em casa, tocar para corrigir" },
         )
         RoundButton("+", enabled = true, label = "Mais 1 ${item.name}", onClick = onPlus)
     }
+}
+
+/** "Quantos tens mesmo?" — type the real count. */
+@Composable
+private fun CountDialog(name: String, current: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
+    val p = LocalPalette.current
+    // Starts with the old number selected, so typing replaces it.
+    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(current.toString(), androidx.compose.ui.text.TextRange(0, current.toString().length))) }
+    val text = field.text
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    val value = text.toIntOrNull()?.takeIf { it in 0..999 }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Quantos $name tens?") },
+        text = {
+            Column {
+                Text("Corrige o número em casa.", color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
+                androidx.compose.material3.OutlinedTextField(
+                    field, { v -> field = v.copy(text = v.text.filter(Char::isDigit).take(3)) }, singleLine = true, colors = fieldColors(),
+                    keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { value?.let(onSave) }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Quantidade em casa" },
+                )
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { value?.let(onSave) }, enabled = value != null) { Text("Guardar") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
 }
 
 /** Count against the minimum at a glance: filled = have, outlined = needed to reach the minimum. */
