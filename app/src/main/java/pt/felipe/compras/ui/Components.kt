@@ -1,0 +1,135 @@
+package pt.felipe.compras.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import pt.felipe.compras.data.Item
+import pt.felipe.compras.data.Market
+import pt.felipe.compras.logic.Price
+import java.util.Locale
+
+/** Shelf-label outline: square right side, pointed left edge. */
+private object TagShape : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val notch = with(density) { 8.dp.toPx() }
+        val r = with(density) { 6.dp.toPx() }
+        val p = Path().apply {
+            moveTo(notch, 0f)
+            lineTo(size.width - r, 0f)
+            quadraticTo(size.width, 0f, size.width, r)
+            lineTo(size.width, size.height - r)
+            quadraticTo(size.width, size.height, size.width - r, size.height)
+            lineTo(notch, size.height)
+            lineTo(0f, size.height / 2)
+            close()
+        }
+        return Outline.Generic(p)
+    }
+}
+
+private fun money(v: Double) = String.format(Locale.forLanguageTag("pt-PT"), "%.2f", v)
+
+@Composable
+fun PriceTag(price: Price, market: Market? = null, small: Boolean = false) {
+    val p = LocalPalette.current
+    val bg = if (price.manual) p.tag.copy(alpha = 0.45f) else p.tag
+    val (int, dec) = money(price.price).split(",").let { it[0] to it.getOrElse(1) { "00" } }
+    Column(
+        horizontalAlignment = Alignment.End,
+        modifier = Modifier
+            .widthIn(min = if (small) 52.dp else 64.dp)
+            .background(bg, TagShape)
+            .padding(start = if (small) 11.dp else 12.dp, end = if (small) 6.dp else 8.dp, top = 4.dp, bottom = 4.dp),
+    ) {
+        if (market != null && !small) Text(market.short, style = TextStyle(fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 10.sp, letterSpacing = 0.8.sp, color = p.tagInk.copy(alpha = 0.75f)))
+        if (price.promo && !small) {
+            Text(
+                "PROMO",
+                style = TextStyle(fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 10.sp, letterSpacing = 0.8.sp, color = Color.White),
+                modifier = Modifier.padding(bottom = 2.dp).background(p.danger, RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp),
+            )
+        }
+        Row(verticalAlignment = Alignment.Top) {
+            val big = if (small) 20.sp else 28.sp
+            Text(int, style = TextStyle(fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = big, lineHeight = big, color = p.tagInk))
+            Text(",$dec", style = TextStyle(fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = if (small) 13.sp else 16.sp, color = p.tagInk))
+            Text("€", style = TextStyle(fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = p.tagInk), modifier = Modifier.padding(start = 1.dp, top = 2.dp))
+        }
+        if (!small && price.unitPrice != null && price.unit != null) {
+            Text("${money(price.unitPrice)} €/${price.unit}", style = TextStyle(fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, color = p.tagInk.copy(alpha = 0.75f)))
+        }
+    }
+}
+
+@Composable
+fun MarketBadges(item: Item, markets: List<Market>) {
+    if (item.markets.isEmpty()) return
+    val p = LocalPalette.current
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 3.dp)) {
+        for (id in item.markets) {
+            val m = markets.firstOrNull { it.id == id } ?: continue
+            val c = Color(m.color)
+            val pref = item.preferred == id && item.markets.size > 1
+            Text(
+                m.short,
+                style = TextStyle(fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 0.6.sp, color = if (pref) Color.White else lerpInk(c, p.ink)),
+                modifier = Modifier
+                    .background(if (pref) c else Color.Transparent, RoundedCornerShape(4.dp))
+                    .border(1.dp, c.copy(alpha = if (pref) 1f else 0.55f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+            )
+        }
+    }
+}
+
+private fun lerpInk(c: Color, ink: Color) = Color(
+    red = c.red * 0.75f + ink.red * 0.25f, green = c.green * 0.75f + ink.green * 0.25f, blue = c.blue * 0.75f + ink.blue * 0.25f,
+)
+
+@Composable
+fun CheckCircle(checked: Boolean) {
+    val p = LocalPalette.current
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.size(26.dp)
+            .background(if (checked) p.ok else Color.Transparent, CircleShape)
+            .border(2.dp, if (checked) p.ok else p.muted, CircleShape),
+    ) {
+        if (checked) Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+fun SectionLabel(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text.uppercase(),
+        style = TextStyle(fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, letterSpacing = 1.2.sp, color = LocalPalette.current.muted),
+        modifier = modifier,
+    )
+}

@@ -1,0 +1,434 @@
+package pt.felipe.compras.ui
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import kotlinx.coroutines.delay
+import pt.felipe.compras.data.Item
+import pt.felipe.compras.data.Market
+import pt.felipe.compras.data.Mode
+import pt.felipe.compras.data.Snapshot
+import pt.felipe.compras.data.nameKey
+import pt.felipe.compras.logic.displayPrice
+import pt.felipe.compras.logic.eur
+import pt.felipe.compras.logic.groupItems
+import pt.felipe.compras.logic.listTotal
+
+@Composable
+fun ListScreen(vm: AppViewModel, snap: Snapshot) {
+    val p = LocalPalette.current
+    val viewId by vm.view.collectAsState()
+    val markets = snap.meta.markets
+    val market = markets.firstOrNull { it.id == viewId }
+    val groups = remember(snap.items, market) { groupItems(snap.items, market?.id) }
+    val total = remember(groups, market) { listTotal(groups.sections, market?.id) }
+
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var picker by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
+    var settings by rememberSaveable { mutableStateOf(false) }
+
+    val signColor by animateColorAsState(market?.let { Color(it.color) } ?: p.ink, label = "sign")
+
+    Box(Modifier.fillMaxSize().background(p.bg)) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val wide = maxWidth >= 600.dp
+            val full = StaggeredGridItemSpan.FullLine
+            LazyVerticalStaggeredGrid(
+                columns = StaggeredGridCells.Fixed(if (wide) 2 else 1),
+                contentPadding = PaddingValues(start = if (wide) 8.dp else 0.dp, end = if (wide) 8.dp else 0.dp, bottom = 120.dp),
+                modifier = Modifier.fillMaxSize().widthIn(max = 1100.dp).align(Alignment.TopCenter),
+            ) {
+                item(span = full, key = "header") {
+                    Header(markets, market, onPick = vm::setView, onSettings = { settings = true })
+                }
+                item(span = full, key = "sign") {
+                    Sign(market?.name ?: "Todos os mercados", signColor, groups.mainCount, total.sum, total.priced, wide)
+                }
+                for ((cat, list) in groups.sections) {
+                    item(key = "cat-$cat") {
+                        Group(cat, list, markets, market?.id, wide, dim = false, done = false, onToggle = vm::toggleCart, onOpen = { editing = it.id })
+                    }
+                }
+                if (groups.elsewhere.isNotEmpty()) item(span = full, key = "elsewhere") {
+                    Group("Também há aqui, mas preferes outro mercado", groups.elsewhere, markets, market?.id, wide, dim = true, done = false, onToggle = vm::toggleCart, onOpen = { editing = it.id })
+                }
+                if (market != null && groups.hidden > 0) item(span = full, key = "hidden") {
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (groups.hidden == 1) "1 item só se compra noutros mercados." else "${groups.hidden} itens só se compram noutros mercados.",
+                            color = p.muted, fontSize = 14.sp, modifier = Modifier.weight(1f, fill = false),
+                        )
+                        TextButton(onClick = { vm.setView(null) }) { Text("Ver todos") }
+                    }
+                }
+                if (groups.mainCount == 0 && groups.elsewhere.isEmpty() && groups.cart.isEmpty()) item(span = full, key = "empty") {
+                    Column(
+                        Modifier.padding(16.dp).fillMaxWidth()
+                            .border(2.dp, p.line, RoundedCornerShape(14.dp)).padding(20.dp),
+                    ) {
+                        Text("LISTA VAZIA", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = p.ink)
+                        Text(
+                            "Escreve em baixo o que falta em casa. Os itens que já compraste antes voltam com as marcas e mercados que escolheste.",
+                            color = p.muted,
+                        )
+                    }
+                }
+                if (groups.cart.isNotEmpty()) item(span = full, key = "cart") {
+                    Column(Modifier.padding(top = 14.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = if (wide) 8.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            SectionLabel("No carrinho · ${groups.cart.size}", Modifier.weight(1f))
+                            PrimaryButton("Terminar compras", small = true) { vm.finishShopping() }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Card(wide) {
+                            groups.cart.forEachIndexed { i, it ->
+                                if (i > 0) HorizontalDivider(color = p.line)
+                                ItemRow(it, markets, market?.id, done = true, onToggle = { vm.toggleCart(it) }, onOpen = { editing = it.id })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Keeps scrolled content from showing through the transparent status bar.
+        Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(p.bg).align(Alignment.TopCenter))
+
+        AddBar(snap.items, markets, Modifier.align(Alignment.BottomCenter)) { text, existing ->
+            vm.add(text, existing)?.let { editing = it }
+        }
+        ToastHost(vm, Modifier.align(Alignment.BottomCenter))
+    }
+
+    editing?.let { id ->
+        val item = snap.items.firstOrNull { it.id == id }
+        if (item == null) editing = null
+        else ItemSheet(vm, item, markets, onClose = { editing = null }, onPick = { m -> picker = id to m })
+    }
+    picker?.let { (id, mId) ->
+        val item = snap.items.firstOrNull { it.id == id }
+        val m = markets.firstOrNull { it.id == mId }
+        if (item == null || m == null) picker = null
+        else ProductPicker(vm, item, m, onClose = { picker = null })
+    }
+    // When the picker closes, don't let focus (and the keyboard) jump into the item's name field.
+    val focus = LocalFocusManager.current
+    LaunchedEffect(picker) { if (picker == null) { delay(250); focus.clearFocus() } }
+    if (settings) SettingsSheet(vm, snap, onClose = { settings = false })
+}
+
+@Composable
+private fun Header(markets: List<Market>, market: Market?, onPick: (String?) -> Unit, onSettings: () -> Unit) {
+    val p = LocalPalette.current
+    Column(Modifier.statusBarsPadding().padding(top = 6.dp, bottom = 6.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Onde estás?", color = p.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, contentDescription = "Definições", tint = p.muted) }
+        }
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Chip("Todos", null, market == null) { onPick(null) }
+            for (m in markets) Chip(m.name, Color(m.color), market?.id == m.id) { onPick(m.id) }
+        }
+    }
+}
+
+@Composable
+private fun Chip(label: String, dot: Color?, on: Boolean, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        modifier = Modifier.height(40.dp).clip(CircleShape)
+            .background(if (on) p.ink else p.surface)
+            .border(1.dp, if (on) p.ink else p.line, CircleShape)
+            .clickable(role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 14.dp),
+    ) {
+        if (dot != null) Box(Modifier.size(9.dp).background(dot, RoundedCornerShape(3.dp)))
+        Text(label, color = if (on) p.bg else p.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun Sign(name: String, color: Color, count: Int, sum: Double, priced: Int, wide: Boolean) {
+    val p = LocalPalette.current
+    Column(
+        Modifier.padding(horizontal = if (wide) 8.dp else 16.dp, vertical = 6.dp).fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp)).background(p.surface)
+            .border(width = 0.dp, color = Color.Transparent)
+    ) {
+        Box(Modifier.fillMaxWidth().height(6.dp).background(color))
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)) {
+            Text(
+                name.uppercase(), color = p.ink, fontFamily = Display, fontWeight = FontWeight.ExtraBold,
+                fontSize = if (wide) 64.sp else 48.sp, lineHeight = if (wide) 58.sp else 44.sp,
+            )
+            Text(
+                buildAnnotatedString {
+                    append(if (count == 0) "Nada por comprar aqui" else "$count por comprar")
+                    if (priced > 0) {
+                        append(" · cerca de ")
+                        withStyle(SpanStyle(color = p.ink, fontWeight = FontWeight.Bold)) { append(eur(sum)) }
+                        if (priced < count) append(" ($priced com preço)")
+                    }
+                },
+                color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun Card(wide: Boolean, content: @Composable () -> Unit) {
+    val p = LocalPalette.current
+    Column(
+        Modifier.padding(horizontal = if (wide) 8.dp else 0.dp).fillMaxWidth()
+            .then(if (wide) Modifier.clip(RoundedCornerShape(14.dp)).border(1.dp, p.line, RoundedCornerShape(14.dp)) else Modifier)
+            .background(p.surface),
+    ) {
+        if (!wide) HorizontalDivider(color = p.line)
+        content()
+        if (!wide) HorizontalDivider(color = p.line)
+    }
+}
+
+@Composable
+private fun Group(
+    title: String, list: List<Item>, markets: List<Market>, view: String?, wide: Boolean, dim: Boolean, done: Boolean,
+    onToggle: (Item) -> Unit, onOpen: (Item) -> Unit,
+) {
+    val p = LocalPalette.current
+    Column(Modifier.padding(top = 14.dp).alpha(if (dim) 0.62f else 1f)) {
+        SectionLabel(title, Modifier.padding(horizontal = if (wide) 8.dp else 16.dp).padding(bottom = 6.dp))
+        Card(wide) {
+            list.forEachIndexed { i, it ->
+                if (i > 0) HorizontalDivider(color = p.line)
+                ItemRow(it, markets, view, done, onToggle = { onToggle(it) }, onOpen = { onOpen(it) })
+            }
+        }
+    }
+}
+
+@Composable
+fun ItemRow(item: Item, markets: List<Market>, view: String?, done: Boolean, onToggle: () -> Unit, onOpen: () -> Unit) {
+    val p = LocalPalette.current
+    val price = displayPrice(item, view)
+    val entry = item.products[view ?: price?.market ?: item.preferred]
+    val product = price?.product
+    val sub = when {
+        product != null -> listOfNotNull(
+            product.brand.takeIf { it.isNotBlank() && !product.name.contains(it) },
+            product.name.takeIf { it != item.name }, product.size.takeIf { it.isNotBlank() },
+        ).joinToString(" · ")
+        entry?.mode == Mode.CHEAPEST -> "O mais barato: ${entry.term}"
+        else -> ""
+    }
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(56.dp)
+                .clickable(role = Role.Checkbox, onClick = onToggle)
+                .semantics { contentDescription = (if (done) "Tirar do carrinho: " else "Pôr no carrinho: ") + item.name },
+        ) { CheckCircle(done) }
+        Column(Modifier.weight(1f).clickable(onClick = onOpen).padding(vertical = 10.dp, horizontal = 4.dp)) {
+            Text(
+                buildAnnotatedString {
+                    append(item.name)
+                    if (item.qty.isNotBlank()) withStyle(SpanStyle(color = p.muted, fontWeight = FontWeight.Normal)) { append(" × ${item.qty}") }
+                },
+                fontSize = 17.sp, fontWeight = FontWeight.Medium, color = if (done) p.muted else p.ink,
+                style = TextStyle(textDecoration = if (done) androidx.compose.ui.text.style.TextDecoration.LineThrough else null),
+            )
+            val line = sub.ifBlank { item.note }
+            if (line.isNotBlank()) Text(line, fontSize = 13.sp, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub.isNotBlank() && item.note.isNotBlank()) Text(item.note, fontSize = 13.sp, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+            if (view == null) MarketBadges(item, markets)
+        }
+        if (price != null) Box(Modifier.padding(vertical = 8.dp)) {
+            PriceTag(price, if (view == null) markets.firstOrNull { it.id == price.market } else null)
+        }
+    }
+}
+
+@Composable
+private fun AddBar(items: List<Item>, markets: List<Market>, modifier: Modifier, onAdd: (String, Item?) -> Unit) {
+    val p = LocalPalette.current
+    var text by rememberSaveable { mutableStateOf("") }
+    var focused by remember { mutableStateOf(false) }
+    val suggestions = remember(text, items) {
+        val k = nameKey(text)
+        if (k.isEmpty()) emptyList() else {
+            val words = k.split(" ")
+            items.filter { !(it.onList && !it.inCart) && words.all { w -> it.nameKey.contains(w) } }
+                .sortedWith(compareByDescending<Item> { it.nameKey.startsWith(k) }.thenByDescending { it.lastBought })
+                .take(6)
+        }
+    }
+    fun submit() { if (text.isNotBlank()) { onAdd(text, null); text = "" } }
+
+    Column(
+        modifier.fillMaxWidth()
+            .background(Brush.verticalGradient(0f to Color.Transparent, 0.3f to p.bg))
+            .navigationBarsPadding().imePadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+            if (focused && suggestions.isNotEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth().padding(bottom = 8.dp).shadow(10.dp, RoundedCornerShape(14.dp))
+                        .background(p.surface, RoundedCornerShape(14.dp)).padding(6.dp),
+                ) {
+                    for (s in suggestions) {
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                .clickable { onAdd(s.name, s); text = "" }.padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Text(s.name, fontWeight = FontWeight.Medium, color = p.ink)
+                            Text(remembered(s, markets).ifBlank { s.category }, fontSize = 13.sp, color = p.muted)
+                        }
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BasicTextField(
+                    value = text, onValueChange = { text = it }, singleLine = true,
+                    textStyle = TextStyle(fontFamily = Body, fontSize = 17.sp, color = p.ink),
+                    cursorBrush = SolidColor(p.act),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    modifier = Modifier.weight(1f).height(52.dp).shadow(6.dp, CircleShape)
+                        .background(p.surface, CircleShape).border(1.dp, if (focused) p.act else p.line, CircleShape)
+                        .onFocusChanged { focused = it.isFocused }
+                        .semantics { contentDescription = "Adicionar item" },
+                    decorationBox = { inner ->
+                        Box(Modifier.padding(horizontal = 18.dp), contentAlignment = Alignment.CenterStart) {
+                            if (text.isEmpty()) Text("Adicionar item…", color = p.muted, fontSize = 17.sp)
+                            inner()
+                        }
+                    },
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(52.dp).shadow(if (text.isBlank()) 0.dp else 6.dp, CircleShape)
+                        .background(if (text.isBlank()) p.act.copy(alpha = 0.45f).compositeOver(p.bg) else p.act, CircleShape)
+                        .clickable(enabled = text.isNotBlank(), role = Role.Button) { submit() }
+                        .semantics { contentDescription = "Adicionar" },
+                ) { Icon(Icons.Rounded.Add, contentDescription = null, tint = p.actInk) }
+            }
+        }
+    }
+}
+
+private fun remembered(it: Item, markets: List<Market>): String = it.products.entries.mapNotNull { (m, e) ->
+    val tag = markets.firstOrNull { x -> x.id == m }?.let { " (${it.short})" } ?: ""
+    when {
+        e.mode == Mode.CHEAPEST -> "o mais barato$tag"
+        e.picks.isNotEmpty() -> (e.picks[0].brand.ifBlank { e.picks[0].name }) + tag
+        else -> null
+    }
+}.take(2).joinToString(", ")
+
+@Composable
+private fun ToastHost(vm: AppViewModel, modifier: Modifier) {
+    val p = LocalPalette.current
+    val toast by vm.toast.collectAsState()
+    val t = toast ?: return
+    LaunchedEffect(t.id) { delay(4500); vm.dismissToast() }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.navigationBarsPadding().imePadding().padding(bottom = 84.dp, start = 16.dp, end = 16.dp)
+            .widthIn(max = 560.dp).clip(RoundedCornerShape(12.dp)).background(p.ink).padding(start = 16.dp, end = 6.dp)
+            .heightIn(min = 48.dp),
+    ) {
+        Text(t.message, color = p.bg, fontSize = 15.sp, modifier = Modifier.weight(1f, fill = false).padding(vertical = 12.dp))
+        if (t.undo != null) TextButton(onClick = { t.undo.invoke(); vm.dismissToast() }) { Text("Anular", color = p.tag) }
+        else Spacer(Modifier.size(10.dp))
+    }
+}
+
+@Composable
+fun PrimaryButton(label: String, small: Boolean = false, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.height(if (small) 40.dp else 48.dp).clip(RoundedCornerShape(if (small) 10.dp else 12.dp))
+            .background(p.act.copy(alpha = if (enabled) 1f else 0.45f))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = if (small) 12.dp else 18.dp),
+    ) { Text(label, color = p.actInk, fontWeight = FontWeight.Bold, fontSize = if (small) 14.sp else 16.sp) }
+}

@@ -7,3 +7,8 @@ dist/
 *.keystore
 .claude/
 signing/
+local.properties
+.gradle/
+build/
+app/build/
+*.apk

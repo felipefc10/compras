@@ -1,0 +1,195 @@
+package pt.felipe.compras.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import pt.felipe.compras.data.ListRepo
+import pt.felipe.compras.data.Market
+import pt.felipe.compras.data.Snapshot
+
+@Composable
+fun Onboarding(vm: AppViewModel) {
+    val p = LocalPalette.current
+    val scope = rememberCoroutineScope()
+    var code by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    Box(Modifier.fillMaxSize().background(p.bg), contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                .statusBarsPadding().navigationBarsPadding().imePadding().padding(16.dp),
+        ) {
+            Spacer(Modifier.height(32.dp))
+            Box(Modifier.fillMaxWidth().height(8.dp).background(p.ink))
+            Text("COMPRAS", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 64.sp, color = p.ink, modifier = Modifier.padding(top = 10.dp))
+            Text("Uma lista partilhada entre os vossos telemóveis, com os mercados e preços de cada item.", color = p.muted, fontSize = 18.sp, modifier = Modifier.padding(top = 8.dp, bottom = 24.dp))
+
+            OnboardCard("Primeiro telemóvel", "Cria a lista. Já vem com os itens da nota do Keep.") {
+                PrimaryButton(if (busy == "create") "A criar…" else "Criar lista", enabled = busy == null, modifier = Modifier.fillMaxWidth()) {
+                    busy = "create"; error = null
+                    scope.launch {
+                        vm.createList().onFailure { error = "Não foi possível criar a lista: ${it.message}"; busy = null }
+                    }
+                }
+            }
+            OnboardCard("Já existe uma lista", "No outro telemóvel, abre Definições para ver o código.") {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        code, { code = it.uppercase() }, singleLine = true, placeholder = { Text("XXXX-XXXX-XXXX") }, colors = fieldColors(),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters), modifier = Modifier.weight(1f),
+                    )
+                    PrimaryButton(if (busy == "join") "A entrar…" else "Entrar", small = true, enabled = busy == null && ListRepo.parseCode(code).length == 12) {
+                        busy = "join"; error = null
+                        scope.launch {
+                            vm.joinList(code)
+                                .onSuccess { found -> if (!found) { error = "Não existe nenhuma lista com este código."; busy = null } }
+                                .onFailure { error = "Não foi possível entrar: ${it.message}"; busy = null }
+                        }
+                    }
+                }
+            }
+            error?.let {
+                Text(it, color = p.danger, modifier = Modifier.padding(top = 8.dp).fillMaxWidth().background(p.danger.copy(alpha = 0.1f), RoundedCornerShape(10.dp)).padding(12.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnboardCard(title: String, hint: String, content: @Composable () -> Unit) {
+    val p = LocalPalette.current
+    Column(
+        Modifier.padding(bottom = 14.dp).fillMaxWidth().background(p.surface, RoundedCornerShape(14.dp))
+            .border(1.dp, p.line, RoundedCornerShape(14.dp)).padding(16.dp),
+    ) {
+        SectionLabel(title)
+        Text(hint, color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
+        content()
+    }
+}
+
+private val PALETTE = listOf(0xFFE3262F, 0xFF2E9E44, 0xFF0F7A5A, 0xFF1F5FD1, 0xFFE07A10, 0xFF6B4BA8, 0xFFB8327A, 0xFF3A4A5C)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsSheet(vm: AppViewModel, snap: Snapshot, onClose: () -> Unit) {
+    val p = LocalPalette.current
+    val ctx = LocalContext.current
+    val listId by vm.listId.collectAsState()
+    var newMarket by remember { mutableStateOf("") }
+    var confirmLeave by remember { mutableStateOf(false) }
+    var confirmRemove by remember { mutableStateOf<Market?>(null) }
+    val markets = snap.meta.markets
+
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+            Text("DEFINIÇÕES", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = p.ink)
+
+            SectionLabel("Partilhar", Modifier.padding(top = 18.dp))
+            Text("Noutro telemóvel, abre a app e escreve este código em “Já existe uma lista”.", color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))
+            Row(
+                Modifier.fillMaxWidth().background(p.bg, RoundedCornerShape(12.dp)).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(ListRepo.formatCode(listId ?: ""), fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, letterSpacing = 2.sp, color = p.ink, modifier = Modifier.weight(1f))
+                PrimaryButton("Copiar", small = true) {
+                    (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                        .setPrimaryClip(ClipData.newPlainText("Código da lista", ListRepo.formatCode(listId ?: "")))
+                    vm.say("Código copiado")
+                }
+            }
+            Text(
+                if (snap.pendingWrites) "A guardar alterações… (sincroniza quando houver rede)" else if (snap.fromCache) "Sem rede: a usar a cópia guardada neste telemóvel." else "Sincronizado.",
+                color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp),
+            )
+            TextButton(onClick = { confirmLeave = true }) { Text("Usar outra lista neste telemóvel") }
+
+            SectionLabel("Mercados", Modifier.padding(top = 14.dp, bottom = 4.dp))
+            for (m in markets) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.size(10.dp).background(Color(m.color), RoundedCornerShape(3.dp)))
+                    Text(m.name + if (m.online) "  ·  preços automáticos" else "", color = p.ink, modifier = Modifier.weight(1f))
+                    TextButton(onClick = {
+                        if (snap.items.any { m.id in it.markets }) confirmRemove = m else vm.saveMarkets(markets - m)
+                    }) { Text("Remover", color = p.danger) }
+                }
+                HorizontalDivider(color = p.line)
+            }
+            Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(newMarket, { newMarket = it }, singleLine = true, placeholder = { Text("Novo mercado (ex.: Minipreço)") }, colors = fieldColors(), modifier = Modifier.weight(1f))
+                PrimaryButton("Adicionar", small = true, enabled = newMarket.isNotBlank()) {
+                    val name = newMarket.trim()
+                    val base = pt.felipe.compras.data.nameKey(name).replace(" ", "")
+                    val short = name.split(" ").filter { it.isNotBlank() }.joinToString("") { it.take(1) }.uppercase().let { if (it.length < 2) name.take(3).uppercase() else it.take(3) }
+                    vm.saveMarkets(markets + Market("$base-${System.currentTimeMillis() % 100000}", name, short, PALETTE[markets.size % PALETTE.size], online = false))
+                    newMarket = ""
+                }
+            }
+            Text("Preços automáticos: Continente, Pingo Doce e Auchan. Nos outros, escreve o preço no item.", color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
+        }
+    }
+
+    if (confirmLeave) AlertDialog(
+        onDismissRequest = { confirmLeave = false },
+        title = { Text("Usar outra lista?") },
+        text = { Text("Este telemóvel deixa de mostrar esta lista. A lista continua guardada para os outros.") },
+        confirmButton = { TextButton(onClick = { confirmLeave = false; onClose(); vm.leaveList() }) { Text("Usar outra lista") } },
+        dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text("Cancelar") } },
+    )
+    confirmRemove?.let { m ->
+        val used = snap.items.count { m.id in it.markets }
+        AlertDialog(
+            onDismissRequest = { confirmRemove = null },
+            title = { Text("Remover ${m.name}?") },
+            text = { Text("$used itens usam o ${m.name}.") },
+            confirmButton = { TextButton(onClick = { vm.saveMarkets(markets - m); confirmRemove = null }) { Text("Remover") } },
+            dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text("Cancelar") } },
+        )
+    }
+}

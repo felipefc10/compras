@@ -1,0 +1,19 @@
+{
+  "project_info": {
+    "project_number": "247230081565",
+    "project_id": "compras-76b56",
+    "storage_bucket": "compras-76b56.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:247230081565:android:b28925e537e005b6af34f4",
+        "android_client_info": { "package_name": "pt.felipe.compras" }
+      },
+      "oauth_client": [],
+      "api_key": [ { "current_key": "AIzaSyBgeWRyrN7OXXvy20SCYLjfaGI8fm7uAN0" } ],
+      "services": { "appinvite_service": { "other_platform_oauth_client": [] } }
+    }
+  ],
+  "configuration_version": "1"
+}
