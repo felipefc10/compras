@@ -43,10 +43,13 @@ export function needsRefresh(item, marketId, now = Date.now()) {
 }
 
 export function matchesFilter(p, filter) {
-  const words = nameKey(filter || '').split(' ').filter(Boolean);
-  if (!words.length) return true;
-  const hay = nameKey(`${p.name} ${p.brand} ${p.size}`);
-  return words.every((w) => (w.startsWith('-') ? !hay.includes(w.slice(1)) : hay.includes(w)));
+  // "meio gordo -chocolate": every plain word must appear, every "-word" must not.
+  const terms = String(filter || '').trim().split(/\s+/).filter(Boolean)
+    .map((t) => ({ not: t.startsWith('-'), w: nameKey(t.replace(/^-+/, '')) }))
+    .filter((t) => t.w);
+  if (!terms.length) return true;
+  const hay = nameKey(`${p.name} ${p.brand || ''} ${p.size || ''}`);
+  return terms.every(({ not, w }) => (not ? !hay.includes(w) : hay.includes(w)));
 }
 
 export function cheapestOf(results, filter) {

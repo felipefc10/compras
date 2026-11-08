@@ -2,8 +2,9 @@ import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { cloud, openRepo, savedListId } from './data.js';
-import { CATEGORIES, nameKey } from './seed.js';
-import { priceAt, bestMarket, needsRefresh, refreshEntry, eur } from './prices.js';
+import { nameKey } from './seed.js';
+import { needsRefresh, refreshEntry, eur } from './prices.js';
+import { groupItems, displayPrice as displayPriceFor, listTotal } from './logic.js';
 import { ONLINE_STORES } from './api.js';
 import Onboarding from './Onboarding.jsx';
 import ItemSheet from './ItemSheet.jsx';
@@ -100,51 +101,9 @@ function ListApp({ listId, onLeave }) {
   latest.current = byId;
 
   // ---- Derived list for the current view ----
-  const groups = useMemo(() => {
-    const open = items.filter((i) => i.onList && !i.inCart);
-    const main = [], elsewhere = [];
-    let hidden = 0;
-    for (const it of open) {
-      const ms = it.markets || [];
-      if (!market) { main.push(it); continue; }
-      if (!ms.length) { main.push(it); continue; }
-      if (!ms.includes(market.id)) { hidden++; continue; }
-      if (it.preferred && it.preferred !== market.id && ms.length > 1) elsewhere.push(it);
-      else main.push(it);
-    }
-    const cats = new Map();
-    for (const it of main.sort((a, b) => a.name.localeCompare(b.name, 'pt'))) {
-      const c = CATEGORIES.includes(it.category) ? it.category : 'Outros';
-      if (!cats.has(c)) cats.set(c, []);
-      cats.get(c).push(it);
-    }
-    const sections = CATEGORIES.filter((c) => cats.has(c)).map((c) => [c, cats.get(c)]);
-    const cart = items.filter((i) => i.onList && i.inCart).sort((a, b) => (b.cartAt || 0) - (a.cartAt || 0));
-    return { sections, elsewhere, hidden, cart, mainCount: main.length };
-  }, [items, market]);
-
-  const displayPrice = useCallback((it) => {
-    if (market) {
-      const p = priceAt(it, market.id);
-      return p ? { ...p, m: null } : null;
-    }
-    if (it.preferred) {
-      const p = priceAt(it, it.preferred);
-      if (p) return { ...p, m: it.preferred };
-    }
-    const b = bestMarket(it);
-    return b ? { ...b.p, m: b.m } : null;
-  }, [market]);
-
-  const total = useMemo(() => {
-    let sum = 0, priced = 0;
-    for (const [, list] of groups.sections) for (const it of list) {
-      const p = displayPrice(it);
-      const n = parseFloat(String(it.qty || '').replace(',', '.'));
-      if (p) { sum += p.price * (n > 0 && n < 100 ? n : 1); priced++; }
-    }
-    return { sum, priced };
-  }, [groups, displayPrice]);
+  const groups = useMemo(() => groupItems(items, market?.id), [items, market]);
+  const displayPrice = useCallback((it) => displayPriceFor(it, market?.id), [market]);
+  const total = useMemo(() => listTotal(groups.sections, market?.id), [groups, market]);
 
   // ---- Actions ----
   const toggleCart = (it) => repo.patchItem(it.id, { inCart: !it.inCart, cartAt: Date.now() });

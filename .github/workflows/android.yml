@@ -21,6 +21,9 @@ jobs:
 
       - run: npm ci
 
+      - name: Run tests
+        run: npx vitest run
+
       - name: Build web app
         run: npm run build
         env:
@@ -33,8 +36,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-
-      - uses: android-actions/setup-android@v3
 
       - name: Copy web app into Android project
         run: npx cap sync android

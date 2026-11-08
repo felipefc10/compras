@@ -1,0 +1,18 @@
+name: Store check
+
+# Every morning, check that Continente, Pingo Doce and Auchan still return prices.
+# If a store changes its website this fails and GitHub emails you.
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/check-stores.mjs
