@@ -241,6 +241,7 @@ private fun ListPane(
                 item(span = full, key = "header") {
                     Header(markets, market, onPick = vm::setView, onSettings = onSettings)
                 }
+                item(span = full, key = "update") { UpdateBanner(vm) }
                 item(span = full, key = "sign") {
                     Sign(market?.name ?: "Todos os mercados", signColor, groups.mainCount, total.sum, total.priced, wide)
                 }
@@ -616,5 +617,28 @@ fun Stepper(n: Int, onChange: (Int) -> Unit, label: String, min: Int = 0) {
             modifier = Modifier.size(40.dp).clickable(role = Role.Button) { onChange(n + 1) }
                 .semantics { contentDescription = "Mais $label" },
         ) { Text("+", color = p.act, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+    }
+}
+
+/** "Nova versão" card: one tap downloads and opens Android's installer. */
+@Composable
+fun UpdateBanner(vm: AppViewModel) {
+    val p = LocalPalette.current
+    val rel by vm.update.collectAsState()
+    val progress by vm.updating.collectAsState()
+    val r = rel ?: return
+    Row(
+        Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.act)
+            .clickable(role = Role.Button) { vm.installUpdate() }.padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Nova versão: ${r.name}", color = p.actInk, fontWeight = FontWeight.Bold)
+            Text(
+                progress?.let { "A descarregar… ${(it * 100).toInt()}%" } ?: "Toca para atualizar. A lista e os dados ficam.",
+                color = p.actInk.copy(alpha = 0.85f), fontSize = 13.sp,
+            )
+        }
+        Text(if (progress == null) "ATUALIZAR" else "", color = p.actInk, fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
     }
 }

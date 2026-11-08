@@ -65,7 +65,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val inFlight = mutableSetOf<String>()
     private val refreshPermits = Semaphore(2)
 
-    init { _listId.value?.let(::open) }
+    init {
+        _listId.value?.let(::open)
+        viewModelScope.launch { _update.value = pt.felipe.compras.data.Updater.check(pt.felipe.compras.BuildConfig.VERSION_CODE) }
+    }
+
+    /* ---------- app updates (GitHub releases) ---------- */
+
+    private val _update = MutableStateFlow<pt.felipe.compras.data.Release?>(null)
+    val update: StateFlow<pt.felipe.compras.data.Release?> = _update.asStateFlow()
+    private val _updating = MutableStateFlow<Float?>(null)
+    /** Download progress 0..1 while updating, else null. */
+    val updating: StateFlow<Float?> = _updating.asStateFlow()
+
+    fun checkUpdate(manual: Boolean = false) = viewModelScope.launch {
+        val r = pt.felipe.compras.data.Updater.check(pt.felipe.compras.BuildConfig.VERSION_CODE)
+        _update.value = r
+        if (manual) say(if (r == null) "Tens a versão mais recente (${pt.felipe.compras.BuildConfig.VERSION_NAME})" else "Há uma versão nova: ${r.name}")
+    }
+
+    fun installUpdate() {
+        val rel = _update.value ?: return
+        val ctx = getApplication<Application>()
+        if (!pt.felipe.compras.data.Updater.canInstall(ctx)) { say("Permite instalar apps do Compras e toca outra vez em Atualizar"); return }
+        if (_updating.value != null) return
+        _updating.value = 0f
+        viewModelScope.launch {
+            runCatching { pt.felipe.compras.data.Updater.download(ctx, rel) { _updating.value = it } }
+                .onSuccess { pt.felipe.compras.data.Updater.install(ctx, it) }
+                .onFailure { say("Não foi possível descarregar a atualização. Tenta outra vez.") }
+            _updating.value = null
+        }
+    }
 
     private fun open(id: String) {
         observeJob?.cancel()
