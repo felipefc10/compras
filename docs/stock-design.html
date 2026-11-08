@@ -1,0 +1,379 @@
+<title>Compras Casa Design</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Schibsted+Grotesk:wght@400;500;700&display=swap">
+<style>
+/* Layout: one reading column of prose, with phone mockups set like shelf facings in wrapping rows. Tokens mirror the app's "aisle sign" theme. */
+:root{
+  --bg:#F2F4F6; --surface:#FFFFFF; --ink:#13202E; --muted:#5B6977; --line:#DDE3E9;
+  --tag:#FFD43B; --tagInk:#13202E; --act:#1E4FD8; --actInk:#FFFFFF; --ok:#128A5C; --warn:#C76A00; --danger:#C3283A;
+  --phone:#0E151D;
+  --display:"Barlow Condensed","Arial Narrow",sans-serif;
+  --body:"Schibsted Grotesk",system-ui,sans-serif;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0D1218; --surface:#161E28; --ink:#E7EDF3; --muted:#8E9BA8; --line:#253140;
+  --tag:#F6CB2F; --act:#6E8FFF; --actInk:#0D1218; --ok:#3CC48A; --warn:#F0A040; --danger:#FF6B7A; --phone:#000; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0D1218; --surface:#161E28; --ink:#E7EDF3; --muted:#8E9BA8; --line:#253140;
+  --tag:#F6CB2F; --act:#6E8FFF; --actInk:#0D1218; --ok:#3CC48A; --warn:#F0A040; --danger:#FF6B7A; --phone:#000; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.55;margin:0}
+.wrap{max-width:1080px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:40px 80px}
+.prose{max-width:66ch}
+h1,h2,h3{font-family:var(--display);font-weight:800;text-transform:uppercase;line-height:1;margin:0;text-wrap:balance;letter-spacing:.01em}
+h1{font-size:clamp(48px,9vw,96px)}
+h2{font-size:clamp(30px,5vw,44px);margin-top:64px;margin-bottom:14px}
+h3{font-size:22px;margin-top:26px;margin-bottom:6px}
+p{margin:0 0 12px}
+.eyebrow{font-family:var(--display);font-weight:600;font-size:15px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.lede{font-size:19px;color:var(--muted);margin-top:14px}
+.tagnum{display:inline-block;background:var(--tag);color:var(--tagInk);font-family:var(--display);font-weight:800;padding:0 .3em;border-radius:3px}
+ul{padding-left:20px;margin:0 0 12px} li{margin-bottom:6px}
+code{font-size:.9em;background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+
+/* Signature: the item's life as a shelf strip */
+.loop{display:flex;flex-wrap:wrap;gap:0;margin-top:34px;border:2px solid var(--ink);border-radius:14px;overflow:hidden;background:var(--surface)}
+.stage{flex:1 1 170px;min-width:0;padding:16px 18px;border-right:2px solid var(--ink);position:relative}
+.stage:last-child{border-right:0}
+.stage b{display:block;font-family:var(--display);font-weight:800;font-size:26px;text-transform:uppercase;line-height:1}
+.stage small{display:block;color:var(--muted);font-size:14px;margin-top:6px;line-height:1.4}
+.stage .how{display:inline-block;margin-top:10px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--act)}
+.stage.hl{background:var(--tag);color:var(--tagInk)} .stage.hl small{color:var(--tagInk);opacity:.8} .stage.hl .how{color:var(--tagInk)}
+@media (max-width:700px){.stage{border-right:0;border-bottom:2px solid var(--ink)}.stage:last-child{border-bottom:0}}
+
+/* Principles */
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:2px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-top:18px}
+.rule{background:var(--surface);padding:16px 18px;min-width:0}
+.rule b{display:block;margin-bottom:4px}
+.rule span{color:var(--muted);font-size:14.5px}
+
+/* Phones */
+.phones{display:flex;flex-wrap:wrap;gap:28px;margin-top:22px;align-items:flex-start}
+figure{margin:0;flex:0 1 300px;min-width:0;max-width:100%}
+figcaption{font-size:14px;color:var(--muted);margin-top:10px;line-height:1.45}
+figcaption b{color:var(--ink)}
+.ph{width:300px;max-width:100%;background:var(--phone);border-radius:30px;padding:10px;box-shadow:0 14px 30px -18px rgba(0,0,0,.5)}
+.ph.wide{width:620px}
+figure.wide{flex-basis:620px}
+.scr{background:var(--bg);border-radius:22px;overflow:hidden;height:560px;display:flex;flex-direction:column;font-size:13px;position:relative}
+.scr.dim::after{content:"";position:absolute;inset:0;background:rgba(10,15,20,.45);z-index:1}
+.top{padding:14px 14px 8px;display:flex;justify-content:space-between;align-items:center}
+.ttl{font-family:var(--display);font-weight:800;font-size:28px;text-transform:uppercase;line-height:1}
+.sub{color:var(--muted);font-size:12px}
+.body{flex:1;overflow:hidden;padding:0 10px}
+.sec{font-family:var(--display);font-weight:600;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:10px 4px 5px;display:flex;justify-content:space-between}
+.sec.warn{color:var(--warn)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.row{display:flex;align-items:center;gap:8px;padding:9px 10px;border-bottom:1px solid var(--line);min-height:44px}
+.row:last-child{border-bottom:0}
+.nm{flex:1;min-width:0;font-weight:500;line-height:1.25}
+.nm small{display:block;color:var(--muted);font-weight:400;font-size:11px}
+.pips{display:flex;gap:3px;margin-top:4px}
+.pips i{width:12px;height:5px;border-radius:2px;background:var(--line)}
+.pips i.f{background:var(--ink)} .pips i.m{outline:1.5px solid var(--warn);outline-offset:1px}
+.low .pips i.f{background:var(--warn)}
+.cnt{font-family:var(--display);font-weight:800;font-size:24px;min-width:22px;text-align:center;font-variant-numeric:tabular-nums}
+.bt{width:34px;height:34px;border-radius:10px;border:1px solid var(--line);display:grid;place-items:center;font-weight:700;font-size:18px;color:var(--ink);background:var(--surface)}
+.chip{font-size:11px;font-weight:700;padding:2px 7px;border-radius:99px;background:var(--bg);border:1px solid var(--line);white-space:nowrap}
+.chip.auto{border-color:var(--warn);color:var(--warn)}
+.circ{width:20px;height:20px;border-radius:50%;border:2px solid var(--muted);flex:none}
+.circ.on{background:var(--ok);border-color:var(--ok);position:relative}
+.circ.on::after{content:"";position:absolute;left:5px;top:1px;width:5px;height:10px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.price{background:var(--tag);color:var(--tagInk);font-family:var(--display);font-weight:800;font-size:16px;padding:1px 6px;border-radius:4px;clip-path:polygon(7px 0,100% 0,100% 100%,7px 100%,0 50%)}
+.price{padding-left:10px}
+.qty{display:flex;align-items:center;border:1.5px solid var(--act);border-radius:9px;overflow:hidden;color:var(--act);font-weight:700}
+.qty span{padding:3px 7px} .qty span.n{font-family:var(--display);font-size:16px;border-inline:1.5px solid var(--act);color:var(--ink)}
+.bar{padding:10px;display:flex;gap:8px;align-items:center;background:var(--surface);border-top:1px solid var(--line)}
+.btn{flex:1;text-align:center;padding:11px 8px;border-radius:12px;font-weight:700;background:var(--act);color:var(--actInk)}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.btn.big{font-size:15px}
+.tabs{display:flex;background:var(--surface);border-top:1px solid var(--line)}
+.tabs div{flex:1;text-align:center;padding:9px 0 11px;font-weight:700;font-size:12px;color:var(--muted)}
+.tabs div.on{color:var(--ink);box-shadow:inset 0 3px 0 var(--ink)}
+.tabs .scan{flex:none;width:58px;margin:-14px 6px 0;height:50px;border-radius:16px;background:var(--ink);color:var(--surface);display:grid;place-items:center;font-size:20px}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--surface);border-radius:20px 20px 0 0;padding:14px;z-index:2}
+.grab{width:36px;height:4px;border-radius:2px;background:var(--line);margin:0 auto 10px}
+.big{font-family:var(--display);font-weight:800;font-size:22px;text-transform:uppercase;line-height:1.05}
+.seg{display:flex;gap:6px;margin:10px 0}
+.seg div{flex:1;border:1.5px solid var(--line);border-radius:12px;padding:10px 6px;text-align:center;font-weight:700}
+.seg div.on{border-color:var(--act);background:var(--act);color:var(--actInk)}
+.seg small{display:block;font-weight:400;font-size:11px;opacity:.8}
+.cam{background:#1d262f;flex:1;position:relative;display:grid;place-items:center}
+.cam .aim{width:76%;height:90px;border:3px solid var(--tag);border-radius:12px}
+.cam .bars{position:absolute;width:110px;height:56px;background:repeating-linear-gradient(90deg,#eee 0 3px,#222 3px 5px,#eee 5px 6px,#222 6px 10px);opacity:.85;border-radius:3px}
+.tally{background:var(--surface);padding:10px 12px}
+.tally .row{padding:7px 2px;min-height:0}
+.flash{position:absolute;top:12px;left:12px;right:12px;background:var(--ok);color:#fff;border-radius:12px;padding:9px 12px;font-weight:700;z-index:2}
+.ok{color:var(--ok)} .wn{color:var(--warn)} .mut{color:var(--muted)}
+.rcpt{font-family:ui-monospace,Consolas,monospace;font-size:11.5px}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);height:100%}
+.split > div{background:var(--bg);display:flex;flex-direction:column;min-width:0}
+
+/* Tables */
+.tw{overflow-x:auto;margin-top:16px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;min-width:620px;font-size:14.5px}
+th,td{text-align:left;padding:11px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-family:var(--display);font-weight:600;letter-spacing:.08em;text-transform:uppercase;font-size:13px;color:var(--muted)}
+tr:last-child td{border-bottom:0}
+.phase{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px;margin-top:16px}
+.phase > div{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+.phase b{font-family:var(--display);font-weight:800;font-size:20px;text-transform:uppercase;display:block;margin-bottom:6px}
+.phase ul{font-size:14.5px;margin:0}
+.q{background:var(--surface);border:2px solid var(--ink);border-radius:12px;padding:16px 18px;margin-top:14px}
+.q b{display:block}
+.src{font-size:13.5px;color:var(--muted);margin-top:40px}
+.src a{color:var(--act)}
+</style>
+
+<div class="wrap">
+  <div class="eyebrow">Compras · stock module design · proposal</div>
+  <h1>One item, one loop</h1>
+  <p class="lede prose">Stock is not a second app bolted onto the list. Every item you already have just gains a home count. As you use it the count falls. When it drops below your minimum, the item lands on the list by itself. When you buy it, the count goes back up.</p>
+
+  <div class="loop" role="list" aria-label="The life of an item">
+    <div class="stage" role="listitem"><b>Em casa</b><small>Leite: 4 of a minimum of 3. Nothing to do.</small><span class="how">Casa tab</span></div>
+    <div class="stage" role="listitem"><b>Gastei</b><small>Tap − on the item or scan it with "Gastei". The count drops to 2.</small><span class="how">− or scan</span></div>
+    <div class="stage hl" role="listitem"><b>Na lista</b><small>2 is below the minimum. The item joins the list as "Comprar 4", marked <i>stock baixo</i>.</small><span class="how">Automatic</span></div>
+    <div class="stage" role="listitem"><b>No carrinho</b><small>Tick it, and ×4 is already filled in. Change it with the stepper, or scan a second pack.</small><span class="how">Tick or scan</span></div>
+    <div class="stage" role="listitem"><b>Arrumado</b><small>"Terminar compras" adds the 4 to stock. The Continente receipt corrects anything that differs.</small><span class="how">One button</span></div>
+  </div>
+
+  <h2>What the research says</h2>
+  <div class="prose">
+    <p>There is little published research on pantry apps. What exists agrees on three things. People can't trust a home inventory if it doesn't show <em>how much</em> they have. Moving items straight from the list into the pantry removes most of the effort. Capture that adds a chore every time ("remember to scan everything") gets abandoned. Baymard's 2026 grocery testing adds one point: the fewer screens between seeing an item and committing it, the better. The rules below come from that, plus the usual mobile basics.</p>
+  </div>
+  <div class="rules">
+    <div class="rule"><b>Stock is optional per item</b><span>Nobody counts the whole house on day one. An item starts being tracked after its first purchase or when you set a minimum. Untracked items behave exactly as today.</span></div>
+    <div class="rule"><b>Never ask what you can infer</b><span>The quantity to buy is minimum − count. A tick puts that amount in the cart. The receipt fills in what you actually bought. You only type when reality differs.</span></div>
+    <div class="rule"><b>Undo, not "are you sure?"</b><span>Every −, tick and scan acts at once and shows a toast with Desfazer. Confirmation dialogs slow the 95% of right actions to protect the 5% of wrong ones.</span></div>
+    <div class="rule"><b>Show why, in plain words</b><span>An item the app added says so: <i>stock baixo · 1 de 3</i>. Removing it from the list snoozes it until the count changes again, so it doesn't keep coming back.</span></div>
+    <div class="rule"><b>Thumb zone, big targets</b><span>The scan button sits in the bottom bar, in the middle, on both tabs. Steppers are at least 44 px. Counts use large tabular digits, readable at arm's length in a shop.</span></div>
+    <div class="rule"><b>Scan with intent, not modes</b><span>A scan opens a sheet with the likely action preselected: in a market it's Carrinho, at home it's Gastei. One tap confirms. Continuous scanning exists only in "Arrumar compras", where every scan means +1.</span></div>
+  </div>
+
+  <h2>The screens</h2>
+  <p class="prose">The mockups use the app's own colours and type. App text stays in Portuguese, as on your phone.</p>
+
+  <h3>1 · Casa: what's at home</h3>
+  <div class="phones">
+    <figure>
+      <div class="ph"><div class="scr">
+        <div class="top"><div><div class="ttl">Casa</div><div class="sub">3 a acabar · 24 controlados</div></div><div class="chip">Despensa ▾</div></div>
+        <div class="body">
+          <div class="sec warn"><span>A acabar</span><span>já na lista</span></div>
+          <div class="card">
+            <div class="row low"><div class="nm">Leite meio-gordo<small>mín. 3 · comprar 4</small><div class="pips"><i class="f"></i><i class="m"></i><i class="m"></i></div></div><div class="bt">−</div><div class="cnt">1</div><div class="bt">+</div></div>
+            <div class="row low"><div class="nm">Ketchup<small>mín. 1</small><div class="pips"><i class="m"></i></div></div><div class="bt">−</div><div class="cnt">0</div><div class="bt">+</div></div>
+          </div>
+          <div class="sec"><span>Frigorífico</span></div>
+          <div class="card">
+            <div class="row"><div class="nm">Iogurte natural<small>mín. 4</small><div class="pips"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i></div></div><div class="bt">−</div><div class="cnt">6</div><div class="bt">+</div></div>
+            <div class="row"><div class="nm">Queijo fatiado<small>mín. 1</small><div class="pips"><i class="f"></i><i class="f"></i></div></div><div class="bt">−</div><div class="cnt">2</div><div class="bt">+</div></div>
+          </div>
+          <div class="sec"><span>Despensa</span></div>
+          <div class="card">
+            <div class="row"><div class="nm">Açúcar<small>mín. 1</small><div class="pips"><i class="f"></i><i class="f"></i></div></div><div class="bt">−</div><div class="cnt">2</div><div class="bt">+</div></div>
+          </div>
+        </div>
+        <div class="tabs"><div>Lista</div><div class="scan">▥</div><div class="on">Casa</div></div>
+      </div></div>
+      <figcaption><b>A second tab, same items.</b> Items below their minimum float to the top in amber. The pips show the count against the minimum, so the state reads before the number. Grouped by place (fridge, pantry, freezer, cleaning), because that's where you are standing when you check.</figcaption>
+    </figure>
+
+    <figure>
+      <div class="ph"><div class="scr dim">
+        <div class="top"><div><div class="ttl">Casa</div></div></div>
+        <div class="body"></div>
+        <div class="sheet">
+          <div class="grab"></div>
+          <div class="big">Leite meio-gordo</div>
+          <div class="sub" style="margin-bottom:12px">Mimosa 1 L · Continente 0,89 €</div>
+          <div class="sec" style="margin-left:0">Em casa</div>
+          <div class="row" style="border:1px solid var(--line);border-radius:12px"><div class="bt">−</div><div class="cnt" style="flex:1">1</div><div class="bt">+</div></div>
+          <div class="sec" style="margin-left:0">Quero ter pelo menos</div>
+          <div class="row" style="border:1px solid var(--line);border-radius:12px"><div class="bt">−</div><div class="cnt" style="flex:1">3</div><div class="bt">+</div></div>
+          <div class="sub" style="margin:8px 2px 12px">Gastas cerca de 4 por semana. Sugestão: mínimo 3, comprar até 5.</div>
+          <div class="sec" style="margin-left:0">Onde fica</div>
+          <div class="seg"><div class="on">Frigorífico</div><div>Despensa</div><div>Congelador</div></div>
+        </div>
+      </div></div>
+      <figcaption><b>Setting a minimum takes two taps.</b> It lives in the item sheet you already use. After a few weeks of history the app suggests a minimum from how fast you use the item. Everything saves as you change it, like the rest of the app.</figcaption>
+    </figure>
+  </div>
+
+  <h3>2 · In the market: quantities without typing</h3>
+  <div class="phones">
+    <figure>
+      <div class="ph"><div class="scr">
+        <div class="top"><div><div class="ttl">Continente</div><div class="sub">5 por comprar</div></div></div>
+        <div class="body">
+          <div class="sec"><span>Laticínios</span></div>
+          <div class="card">
+            <div class="row"><div class="circ"></div><div class="nm">Leite meio-gordo<small><span class="chip auto">stock baixo · 1 de 3</span></small></div><span class="chip">×4</span><span class="price">3,56</span></div>
+            <div class="row"><div class="circ"></div><div class="nm">Queijo fatiado</div><span class="price">2,19</span></div>
+          </div>
+          <div class="sec"><span>No carrinho · 2</span><span style="color:var(--ink)">10,97 €</span></div>
+          <div class="card">
+            <div class="row"><div class="circ on"></div><div class="nm">Ketchup<small>Heinz 550 g</small></div><div class="qty"><span>−</span><span class="n">1</span><span>+</span></div><span class="price">3,48</span></div>
+            <div class="row"><div class="circ on"></div><div class="nm">Carne picada</div><div class="qty"><span>−</span><span class="n">1</span><span>+</span></div><span class="price">7,49</span></div>
+          </div>
+        </div>
+        <div class="bar"><div class="btn big">Terminar compras · 10,97 €</div></div>
+        <div class="tabs"><div class="on">Lista</div><div class="scan">▥</div><div>Casa</div></div>
+      </div></div>
+      <figcaption><b>The quantity is already there.</b> A low-stock item shows how many to buy (×4 = enough to get back above the minimum). Ticking puts that amount in the cart. In the cart, each row gets a stepper. Scanning the same barcode again adds +1. You only touch the stepper when the shelf disagrees with the plan, for example when there's a 6-pack instead of singles.</figcaption>
+    </figure>
+
+    <figure>
+      <div class="ph"><div class="scr dim">
+        <div class="top"><div class="ttl">Continente</div></div>
+        <div class="body"></div>
+        <div class="sheet">
+          <div class="grab"></div>
+          <div class="big">Compras terminadas</div>
+          <div class="sub" style="margin-bottom:10px">7 itens · 24,31 € · Continente</div>
+          <div class="card" style="margin-bottom:10px">
+            <div class="row"><div class="nm">Leite meio-gordo</div><span class="ok">1 → 5</span></div>
+            <div class="row"><div class="nm">Ketchup</div><span class="ok">0 → 1</span></div>
+            <div class="row"><div class="nm">Carne picada<small>não controlado em casa</small></div><span class="mut">—</span></div>
+            <div class="row"><div class="nm">+ 4 outros</div><span class="ok">em casa</span></div>
+          </div>
+          <div class="row" style="border:1px dashed var(--line);border-radius:12px;margin-bottom:10px"><div class="nm">Talão Continente<small>Vai ser lido sozinho quando chegar (normalmente &lt; 1 h). Corrige o que for diferente.</small></div></div>
+          <div class="bar" style="padding:0;background:none;border:0"><div class="btn ghost">Desfazer</div><div class="btn">Feito</div></div>
+        </div>
+      </div></div>
+      <figcaption><b>"Terminar compras" closes the trip.</b> Ticked items leave the list and their quantities go into Casa. Each row shows before → after, so you can see what happened. Items you don't track at home just leave the list. If you're logged into Continente, the receipt is picked up later and any differences get flagged.</figcaption>
+    </figure>
+  </div>
+
+  <h3>3 · At home: scanning</h3>
+  <div class="phones">
+    <figure>
+      <div class="ph"><div class="scr dim">
+        <div class="top"><div class="ttl">Casa</div></div>
+        <div class="body"></div>
+        <div class="sheet">
+          <div class="grab"></div>
+          <div class="big">Ketchup</div>
+          <div class="sub">Heinz 550 g · em casa: 1</div>
+          <div class="seg">
+            <div class="on">Gastei<small>fica 0</small></div>
+            <div>Arrumei<small>fica 2</small></div>
+            <div>Lista<small>comprar</small></div>
+          </div>
+          <div class="sub" style="margin-bottom:8px">Fecha sozinho em 3 s com "Gastei".</div>
+          <div class="btn">Confirmar · Gastei 1</div>
+        </div>
+      </div></div>
+      <figcaption><b>A single scan opens one sheet with three outcomes.</b> At home "Gastei" is preselected, and in a market "Carrinho" is. If you do nothing, it confirms itself after 3 seconds, so emptying a bottle is scan-and-walk-away. The undo toast remains.</figcaption>
+    </figure>
+
+    <figure>
+      <div class="ph"><div class="scr" style="background:#1d262f">
+        <div class="cam"><div class="aim"></div><div class="bars"></div>
+          <div class="flash">+1 Iogurte natural · agora 8</div>
+        </div>
+        <div class="tally">
+          <div class="sec" style="margin:0 0 4px"><span>Arrumar compras</span><span>9 lidos</span></div>
+          <div class="row"><div class="nm">Iogurte natural</div><span class="ok">+2</span></div>
+          <div class="row"><div class="nm">Leite meio-gordo</div><span class="ok">+4</span></div>
+          <div class="row"><div class="nm">Atum Bom Petisco</div><span class="ok">+3</span></div>
+          <div class="row"><div class="nm wn">5601234567890 · desconhecido</div><span class="wn">ligar</span></div>
+          <div class="btn" style="margin-top:8px">Terminar · 9 arrumados</div>
+        </div>
+      </div></div>
+      <figcaption><b>"Arrumar compras" is continuous scanning for putting things away.</b> Every scan is +1, with a beep and a buzz and no sheet. A running tally sits below the camera. Unknown barcodes collect at the bottom, and you link them once at the end. This is for shops without a digital receipt.</figcaption>
+    </figure>
+  </div>
+
+  <h3>4 · The receipt</h3>
+  <div class="phones">
+    <figure>
+      <div class="ph"><div class="scr">
+        <div class="top"><div><div class="ttl">Talão</div><div class="sub">Continente Bom Dia · 8 nov 18:42 · 24,31 €</div></div></div>
+        <div class="body">
+          <div class="sec warn"><span>Diferente do carrinho · 2</span></div>
+          <div class="card">
+            <div class="row rcpt"><div class="nm">IOG NAT CONT 4X125G<small style="font-family:var(--body)">Iogurte natural · carrinho 1, talão 2</small></div><span class="btn" style="flex:none;padding:6px 10px;font-size:12px">+1</span></div>
+            <div class="row rcpt"><div class="nm">PAO FORMA S/CODEA<small style="font-family:var(--body)">Não está na lista. É qual item?</small></div><span class="btn ghost" style="flex:none;padding:6px 10px;font-size:12px">Ligar</span></div>
+          </div>
+          <div class="sec"><span>Reconhecidos · 21</span><span class="ok">já em casa</span></div>
+          <div class="card">
+            <div class="row rcpt"><div class="nm">LEITE MIMOSA MG 1L<small style="font-family:var(--body)">Leite meio-gordo ×4 · 0,89 €</small></div><span class="ok">✓</span></div>
+            <div class="row rcpt"><div class="nm">KETCHUP HEINZ TD 550G<small style="font-family:var(--body)">Ketchup ×1 · 3,48 €</small></div><span class="ok">✓</span></div>
+            <div class="row"><div class="nm mut">+ 19 linhas</div></div>
+          </div>
+          <div class="sub" style="margin:10px 4px">Preços pagos guardados. Promoções contam para o histórico.</div>
+        </div>
+        <div class="bar"><div class="btn ghost">Ignorar</div><div class="btn">Aplicar 2 correções</div></div>
+      </div></div>
+      <figcaption><b>The receipt corrects; it doesn't ask you to redo work.</b> Lines that match what you ticked are confirmed silently. Only differences and unknown lines ask for a decision, and each unknown line name is learned once ("PAO FORMA S/CODEA" = Pão de forma), just like barcodes. Prices actually paid update the price history too.</figcaption>
+    </figure>
+
+    <figure class="wide">
+      <div class="ph wide"><div class="scr" style="height:400px">
+        <div class="split">
+          <div>
+            <div class="top"><div><div class="ttl">Continente</div><div class="sub">5 por comprar</div></div></div>
+            <div class="body"><div class="card">
+              <div class="row"><div class="circ"></div><div class="nm">Leite<small><span class="chip auto">stock baixo</span></small></div><span class="chip">×4</span><span class="price">3,56</span></div>
+              <div class="row"><div class="circ"></div><div class="nm">Queijo fatiado</div><span class="price">2,19</span></div>
+              <div class="row"><div class="circ on"></div><div class="nm">Ketchup</div><span class="price">3,48</span></div>
+            </div></div>
+          </div>
+          <div>
+            <div class="top"><div><div class="ttl">Casa</div><div class="sub">3 a acabar</div></div></div>
+            <div class="body"><div class="card">
+              <div class="row low"><div class="nm">Leite<div class="pips"><i class="f"></i><i class="m"></i><i class="m"></i></div></div><div class="cnt">1</div></div>
+              <div class="row"><div class="nm">Iogurte<div class="pips"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i></div></div><div class="cnt">6</div></div>
+              <div class="row"><div class="nm">Açúcar<div class="pips"><i class="f"></i><i class="f"></i></div></div><div class="cnt">2</div></div>
+            </div></div>
+          </div>
+        </div>
+      </div></div>
+      <figcaption><b>Z Fold 6 inner screen: both at once.</b> Opened up, the phone shows Lista and Casa side by side, with no tabs. On the cover screen they are two tabs with the scan button between them. The same item updates live on both sides.</figcaption>
+    </figure>
+  </div>
+
+  <h2>Reading receipts from your accounts</h2>
+  <div class="prose">
+    <p>You're fine with logging into the store accounts, so this becomes the main way to fill stock and the price history automatically. The rule I'll keep: <strong>you type your password into the store's own login page</strong>, opened inside the app. The app never sees or stores your password; it keeps only the session the store gives back, the same way the store's app does. If the session expires, the app asks you to log in again. It never guesses.</p>
+  </div>
+  <div class="tw"><table>
+    <thead><tr><th>Store</th><th>Where receipts live</th><th>Plan</th><th>Confidence</th></tr></thead>
+    <tbody>
+      <tr><td><b>Continente</b></td><td>The Cartão Continente app has electronic invoices for in-store purchases, under Movimentos.</td><td>Log in once inside the app, then read new invoices after each trip and on a daily check.</td><td class="ok">Good: the data exists. The exact access needs one session with your login to map it.</td></tr>
+      <tr><td><b>Pingo Doce</b></td><td>O Meu Pingo Doce has the Poupa Mais card, coupons and lists. I found no public mention of itemised receipts.</td><td>Check inside your account. If they aren't there, use the photo fallback.</td><td class="wn">Unknown until we look.</td></tr>
+      <tr><td><b>Auchan</b></td><td>Online orders carry an itemised invoice. In-store receipts depend on the loyalty card.</td><td>Same as Pingo Doce: check, otherwise photo.</td><td class="wn">Unknown.</td></tr>
+      <tr><td><b>Mercadona, Intermarché, Wells</b></td><td>Paper receipt only.</td><td>Photograph the receipt. On-device text recognition reads the lines, and they are matched with the same learned names.</td><td class="mut">Works; needs a tap per trip.</td></tr>
+      <tr><td><b>e-Fatura (Finanças)</b></td><td>Every invoice with your NIF, but totals only, no lines.</td><td>Not useful for stock.</td><td class="mut">—</td></tr>
+    </tbody>
+  </table></div>
+  <p class="prose" style="margin-top:12px">These connections are unofficial: the stores can change them without warning. The existing daily store check on GitHub will cover receipt reading too, so a break shows up as a failed check instead of silently missing stock.</p>
+
+  <h2>Under the hood</h2>
+  <div class="prose">
+    <ul>
+      <li><b>Each item gains</b> <code>stock</code> (empty = not tracked), <code>min</code>, <code>buyTo</code> and <code>place</code>. Untracked items behave exactly as now.</li>
+      <li><b>Counts change with atomic increments</b>, not overwrites. If two phones each tap − at the same moment, both count. Today the last write would win.</li>
+      <li><b>A small history log</b> of +/− events per item supports undo across phones, the "you use 4 a week" suggestion, and future expiry tracking.</li>
+      <li><b>Auto-list rule:</b> when stock drops below <code>min</code>, put the item on the list with quantity <code>buyTo − stock</code>, unless you removed it by hand since the last change.</li>
+      <li><b>Receipt line names</b> are stored per store like barcodes: learned once, shared by every phone on the list.</li>
+    </ul>
+  </div>
+
+  <h2>Build order</h2>
+  <div class="phase">
+    <div><b>1 · Casa + quantities</b><ul><li>Casa tab and Fold split view</li><li>Count, minimum and place per item</li><li>Automatic list with reason badge</li><li>Quantity in cart, Terminar compras</li></ul></div>
+    <div><b>2 · Scanning</b><ul><li>Scan sheet with Gastei / Arrumei / Lista</li><li>Arrumar compras continuous mode</li><li>Undo across phones</li></ul></div>
+    <div><b>3 · Receipts</b><ul><li>Continente login and invoice reading</li><li>Reconciliation screen</li><li>Pingo Doce / Auchan if available</li><li>Paper receipt photo for the rest</li></ul></div>
+    <div><b>Later</b><ul><li>Expiry dates and alerts</li><li>Suggested minimums from use</li><li>Price history chart per item</li></ul></div>
+  </div>
+
+  <h2>Decide before I build</h2>
+  <div class="q"><b>Count packs or exact product?</b> I propose packs per item ("3 leites"), whatever the brand. Barcodes of different brands all count toward the same item. It's simpler, and it matches how you think about it at home.</div>
+  <div class="q"><b>Places in the house</b> I propose Frigorífico, Congelador, Despensa and Limpeza, which you can rename. Tell me if you need others.</div>
+  <div class="q"><b>Receipts</b> For phase 3 I need you to log into Continente once in a test build. I'll map how its invoices are fetched, and you type the password yourself.</div>
+
+  <p class="src">Sources: <a href="https://apps.apple.com/us/app/id600514064">Cartão Continente app listing (electronic invoices)</a> · <a href="https://4gnews.pt/muitos-nao-sabem-mas-podes-recuperar-cupoes-do-continente-na-app-sabe-como/">4gnews: invoices under Movimentos</a> · <a href="https://apps.apple.com/app/id1218939596">O Meu Pingo Doce app listing</a> · <a href="https://chicostate.github.io/UX-PantryPal">PantryPal UX study</a> · <a href="https://courses.cs.washington.edu/courses/cse440/22sp/projects/easylist">UW EasyList study</a> · <a href="https://baymard.com/research-articles/online-grocery-ecommerce-ux-2026">Baymard online grocery UX 2026</a></p>
+</div>

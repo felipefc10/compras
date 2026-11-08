@@ -168,10 +168,100 @@ fun cartTotal(cart: List<Item>, marketId: String?): CartTotal {
     var priced = 0
     for (it in cart) {
         val p = displayPrice(it, marketId) ?: continue
-        sum += p.price * qtyNumber(it.qty)
+        sum += p.price * (if (it.cartQty > 0 || it.stock != null) cartCount(it).toDouble() else qtyNumber(it.qty))
         priced++
     }
     return CartTotal(round(sum * 100) / 100, priced, cart.size - priced)
 }
 
 fun eur(n: Double?): String = if (n == null) "" else String.format(Locale.forLanguageTag("pt-PT"), "%.2f €", n)
+
+/* ---------------- stock at home ---------------- */
+
+val PLACES = listOf("Frigorífico", "Congelador", "Despensa", "Limpeza")
+
+fun placeOf(item: Item): String = item.place.ifBlank {
+    when (item.category) {
+        "Laticínios e ovos", "Talho" -> "Frigorífico"
+        "Congelados" -> "Congelador"
+        "Limpeza", "Higiene", "Casa e bricolage" -> "Limpeza"
+        else -> "Despensa"
+    }
+}
+
+fun stockTarget(item: Item): Int = maxOf(item.buyTo, item.minStock)
+
+fun isLow(item: Item): Boolean = item.stock != null && item.minStock > 0 && item.stock < item.minStock
+
+/** How many packs to buy: enough to reach the target for tracked items, else the typed quantity. */
+fun plannedQty(item: Item): Int {
+    val s = item.stock
+    if (s != null && item.minStock > 0 && s < stockTarget(item)) return stockTarget(item) - s
+    return qtyNumber(item.qty).let { kotlin.math.ceil(it).toInt() }.coerceAtLeast(1)
+}
+
+/** Packs in the cart: what was set with the stepper, else the plan. */
+fun cartCount(item: Item): Int = if (item.cartQty > 0) item.cartQty else plannedQty(item)
+
+/**
+ * The stock rule. Low items not on the list (and not snoozed) go on it; items the rule added that are no longer low
+ * (and not yet in the cart) come off it. Returns the field changes per item id.
+ */
+fun autoListChanges(items: List<Item>, now: Long): List<Pair<String, Map<String, Any?>>> = items.mapNotNull {
+    when {
+        isLow(it) && !it.onList && !it.snoozed ->
+            it.id to mapOf("onList" to true, "inCart" to false, "autoAdded" to true, "addedAt" to now, "cartQty" to 0)
+        !isLow(it) && it.onList && it.autoAdded && !it.inCart ->
+            it.id to mapOf("onList" to false, "autoAdded" to false)
+        else -> null
+    }
+}
+
+data class Shelf(val low: List<Item>, val places: List<Pair<String, List<Item>>>, val tracked: Int)
+
+/** Tracked items for the Casa screen: low ones first, then by place, alphabetically. */
+fun shelves(items: List<Item>): Shelf {
+    val byName = Comparator<Item> { a, b -> collator.compare(a.name, b.name) }
+    val tracked = items.filter { it.stock != null }.sortedWith(byName)
+    val low = tracked.filter(::isLow)
+    val rest = tracked.filterNot(::isLow).groupBy(::placeOf)
+    val order = PLACES + rest.keys.filter { it !in PLACES }.sorted()
+    return Shelf(low, order.filter { it in rest }.map { it to rest.getValue(it) }, tracked.size)
+}
+
+/** One line of the "compras terminadas" summary. */
+data class Restock(val item: Item, val bought: Int, val before: Int?, val after: Int?)
+
+fun restock(cart: List<Item>): List<Restock> = cart.map {
+    val n = cartCount(it)
+    Restock(it, n, it.stock, it.stock?.plus(n))
+}
+
+/* ---------------- new items ---------------- */
+
+private val CATEGORY_WORDS = listOf(
+    "Laticínios e ovos" to listOf("leite", "iogurte", "queijo", "manteiga", "nata", "ovo", "kefir", "requeijao"),
+    "Talho" to listOf("carne", "frango", "peru", "porco", "bife", "vaca", "fiambre", "chourico", "presunto", "salsicha", "hamburguer"),
+    "Padaria" to listOf("pao", "broa", "tosta", "croissant", "bolo"),
+    "Frutas e legumes" to listOf("maca", "banana", "laranja", "pera", "tomate", "alface", "batata", "cebola", "alho", "cenoura", "fruta", "legume", "limao", "abacate", "morango", "uva", "brocolo", "courgete", "pimento", "cogumelo"),
+    "Massas" to listOf("massa", "esparguete", "arroz", "lasanha", "noodles"),
+    "Molhos e temperos" to listOf("molho", "ketchup", "maionese", "mostarda", "sal", "pimenta", "oregao", "azeite", "vinagre", "oleo", "caldo"),
+    "Doces e snacks" to listOf("bolacha", "biscoito", "chocolate", "gomas", "batatas fritas", "cereais", "compota", "mel"),
+    "Bebidas" to listOf("agua", "sumo", "cerveja", "vinho", "refrigerante", "cafe", "cha", "coca", "guarana"),
+    "Congelados" to listOf("congelad", "gelado", "pizza", "douradinhos"),
+    "Limpeza" to listOf("detergente", "lixivia", "esfregao", "limpa", "amaciador", "sacos do lixo", "rolo de cozinha"),
+    "Higiene" to listOf("champo", "gel de banho", "pasta de dentes", "escova", "desodorizante", "papel higienico", "sabonete", "pensos"),
+    "Animais" to listOf("racao", "areia", "gato", "cao"),
+)
+
+/** A sensible category for a new item: from a similar item you already have, else from common words. */
+fun guessCategory(name: String, items: List<Item>): String {
+    val k = nameKey(name)
+    if (k.isEmpty()) return "Outros"
+    val first = k.split(" ").first()
+    items.firstOrNull { it.category != "Outros" && it.nameKey.split(" ").first() == first }?.let { return it.category }
+    val tokens = k.split(" ")
+    fun hit(w: String) = if (" " in w) k.contains(w) else tokens.any { t -> t == w || t == w + "s" || t == w + "es" || (w.length >= 6 && t.startsWith(w)) }
+    for ((cat, words) in CATEGORY_WORDS) if (words.any(::hit)) return cat
+    return "Outros"
+}

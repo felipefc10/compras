@@ -7,6 +7,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.Dp
+import pt.felipe.compras.logic.isLow
+import pt.felipe.compras.logic.plannedQty
+import pt.felipe.compras.logic.cartCount
+import pt.felipe.compras.logic.stockTarget
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -89,14 +98,13 @@ import pt.felipe.compras.logic.eur
 import pt.felipe.compras.logic.groupItems
 import pt.felipe.compras.logic.listTotal
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     val p = LocalPalette.current
     val viewId by vm.view.collectAsState()
     val markets = snap.meta.markets
     val market = markets.firstOrNull { it.id == viewId }
-    val groups = remember(snap.items, market) { groupItems(snap.items, market?.id) }
-    val total = remember(groups, market) { listTotal(groups.sections, market?.id) }
 
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var picker by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
@@ -104,14 +112,96 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     var pricePrompt by rememberSaveable { mutableStateOf<String?>(null) }
     var scanning by rememberSaveable { mutableStateOf(false) }
     var scanned by remember { mutableStateOf<AppViewModel.ScanResult.Unknown?>(null) }
+    val tab by vm.tab.collectAsState()
+    var newItem by rememberSaveable { mutableStateOf<String?>(null) }
+    var newStock by rememberSaveable { mutableStateOf(false) }
+    val focusMgr = LocalFocusManager.current
+    val keyboardCtl = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val onNew: (String, Boolean) -> Unit = { name, stock -> keyboardCtl?.hide(); focusMgr.clearFocus(); newItem = name; newStock = stock }
+    val open: (String) -> Unit = { keyboardCtl?.hide(); focusMgr.clearFocus(); editing = it }
+    val finished by vm.finished.collectAsState()
     val scope = rememberCoroutineScope()
     // Ticking an item that has no price at this market asks for the price.
     val tick: (Item) -> Unit = { if (vm.toggleCart(it)) pricePrompt = it.id }
-    val cartTotal = remember(groups, market) { cartTotal(groups.cart, market?.id) }
-
-    val signColor by animateColorAsState(market?.let { Color(it.color) } ?: p.ink, label = "sign")
+    val lowCount = remember(snap.items) { snap.items.count(::isLow) }
+    val ime = WindowInsets.isImeVisible
 
     Box(Modifier.fillMaxSize().background(p.bg)) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            // Inner screen: Lista / Lista + Casa / Casa. Cover screen: Lista / Casa.
+            val wide = maxWidth >= 600.dp
+            val view = if (!wide && tab == AppViewModel.TAB_BOTH) AppViewModel.TAB_LIST else tab
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f)) {
+                    when (view) {
+                        AppViewModel.TAB_BOTH -> Row(Modifier.fillMaxSize()) {
+                            ListPane(vm, snap, market, Modifier.weight(1f), false, tick, onOpen = open, onSettings = { settings = true }, onScan = { scanning = true }, onNew = onNew)
+                            Box(Modifier.fillMaxHeight().width(1.dp).background(p.line))
+                            CasaPane(vm, snap, Modifier.weight(1f), false, onOpen = open, onNew = onNew)
+                        }
+                        AppViewModel.TAB_CASA -> CasaPane(vm, snap, Modifier.fillMaxSize(), false, onOpen = open, onNew = onNew)
+                        else -> ListPane(vm, snap, market, Modifier.fillMaxSize(), false, tick, onOpen = open, onSettings = { settings = true }, onScan = { scanning = true }, onNew = onNew)
+                    }
+                }
+                if (!ime) TabBar(view, wide, lowCount) { vm.setTab(it) }
+            }
+            // Keeps scrolled content from showing through the transparent status bar.
+            Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(p.bg).align(Alignment.TopCenter))
+            ToastHost(vm, Modifier.align(Alignment.BottomCenter), extra = if (ime) 0.dp else 60.dp)
+        }
+    }
+
+    editing?.let { id ->
+        val item = snap.items.firstOrNull { it.id == id }
+        if (item == null) editing = null
+        else ItemSheet(vm, item, markets, onClose = { editing = null }, onPick = { m -> picker = id to m })
+    }
+    picker?.let { (id, mId) ->
+        val item = snap.items.firstOrNull { it.id == id }
+        val m = markets.firstOrNull { it.id == mId }
+        if (item == null || m == null) picker = null
+        else ProductPicker(vm, item, m, onClose = { picker = null })
+    }
+    // When the picker or the item sheet closes, don't let focus (and the keyboard) jump into the item's name field.
+    val focus = LocalFocusManager.current
+    LaunchedEffect(picker, editing, newItem) { if (picker == null && editing == null && newItem == null) { delay(250); focus.clearFocus() } }
+    if (settings) SettingsSheet(vm, snap, onClose = { settings = false })
+    pricePrompt?.let { id ->
+        val item = snap.items.firstOrNull { it.id == id }
+        if (item == null || market == null) pricePrompt = null
+        else PricePrompt(vm, item, market, onClose = { pricePrompt = null })
+    }
+    if (scanning) BarcodeScanner(onClose = { scanning = false }, onResult = { ean ->
+        scanning = false
+        vm.say("A procurar o código $ean…")
+        scope.launch {
+            when (val r = vm.scan(ean)) {
+                is AppViewModel.ScanResult.Matched -> if (r.needsPrice) pricePrompt = r.item.id
+                is AppViewModel.ScanResult.Unknown -> { vm.dismissToast(); scanned = r }
+            }
+        }
+    })
+    scanned?.let { r -> ScanLinkSheet(vm, r.ean, r.product, snap.items, market, onClose = { scanned = null }) }
+    finished?.let { FinishedSheet(vm, it, market) }
+    newItem?.let { name ->
+        NewItemSheet(vm, name, snap.items, markets, market, forStock = newStock) { newItem = null }
+    }
+}
+
+@Composable
+private fun ListPane(
+    vm: AppViewModel, snap: Snapshot, market: Market?, modifier: Modifier, navPad: Boolean, tick: (Item) -> Unit,
+    onOpen: (String) -> Unit, onSettings: () -> Unit, onScan: () -> Unit, onNew: (String, Boolean) -> Unit,
+) {
+    val p = LocalPalette.current
+    val markets = snap.meta.markets
+    val groups = remember(snap.items, market) { groupItems(snap.items, market?.id) }
+    val total = remember(groups, market) { listTotal(groups.sections, market?.id) }
+    val cartTotal = remember(groups, market) { cartTotal(groups.cart, market?.id) }
+    val signColor by animateColorAsState(market?.let { Color(it.color) } ?: p.ink, label = "sign")
+    val qty: (Item, Int) -> Unit = { it, n -> vm.setCartQty(it, n) }
+
+    Box(modifier.fillMaxHeight()) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= 600.dp
             val full = StaggeredGridItemSpan.FullLine
@@ -121,18 +211,18 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
                 modifier = Modifier.fillMaxSize().widthIn(max = 1100.dp).align(Alignment.TopCenter),
             ) {
                 item(span = full, key = "header") {
-                    Header(markets, market, onPick = vm::setView, onSettings = { settings = true })
+                    Header(markets, market, onPick = vm::setView, onSettings = onSettings)
                 }
                 item(span = full, key = "sign") {
                     Sign(market?.name ?: "Todos os mercados", signColor, groups.mainCount, total.sum, total.priced, wide)
                 }
                 for ((cat, list) in groups.sections) {
                     item(key = "cat-$cat") {
-                        Group(cat, list, markets, market?.id, wide, dim = false, done = false, onToggle = tick, onOpen = { editing = it.id })
+                        Group(cat, list, markets, market?.id, wide, dim = false, done = false, onToggle = tick, onOpen = { onOpen(it.id) }, onQty = qty)
                     }
                 }
                 if (groups.elsewhere.isNotEmpty()) item(span = full, key = "elsewhere") {
-                    Group("Também há aqui, mas preferes outro mercado", groups.elsewhere, markets, market?.id, wide, dim = true, done = false, onToggle = tick, onOpen = { editing = it.id })
+                    Group("Também há aqui, mas preferes outro mercado", groups.elsewhere, markets, market?.id, wide, dim = true, done = false, onToggle = tick, onOpen = { onOpen(it.id) }, onQty = qty)
                 }
                 if (market != null && groups.hidden > 0) item(span = full, key = "hidden") {
                     Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -174,54 +264,49 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
                         Card(wide) {
                             groups.cart.forEachIndexed { i, it ->
                                 if (i > 0) HorizontalDivider(color = p.line)
-                                ItemRow(it, markets, market?.id, done = true, onToggle = { tick(it) }, onOpen = { editing = it.id })
+                                ItemRow(it, markets, market?.id, done = true, onToggle = { tick(it) }, onOpen = { onOpen(it.id) }, onQty = { n -> qty(it, n) })
                             }
                         }
                     }
                 }
             }
         }
-
-        // Keeps scrolled content from showing through the transparent status bar.
-        Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(p.bg).align(Alignment.TopCenter))
-
-        AddBar(snap.items, markets, Modifier.align(Alignment.BottomCenter), onScan = { scanning = true }) { text, existing ->
-            vm.add(text, existing)?.let { editing = it }
+        AddBar(snap.items, markets, Modifier.align(Alignment.BottomCenter), navPad = navPad, onScan = onScan) { text, existing ->
+            // Known items come straight back with their brands; a new name opens the new-item sheet.
+            val known = existing ?: snap.items.firstOrNull { it.nameKey == nameKey(text) }
+            if (known != null) vm.add(text, known) else if (text.isNotBlank()) onNew(text, false)
         }
-        ToastHost(vm, Modifier.align(Alignment.BottomCenter))
     }
+}
 
-    editing?.let { id ->
-        val item = snap.items.firstOrNull { it.id == id }
-        if (item == null) editing = null
-        else ItemSheet(vm, item, markets, onClose = { editing = null }, onPick = { m -> picker = id to m })
-    }
-    picker?.let { (id, mId) ->
-        val item = snap.items.firstOrNull { it.id == id }
-        val m = markets.firstOrNull { it.id == mId }
-        if (item == null || m == null) picker = null
-        else ProductPicker(vm, item, m, onClose = { picker = null })
-    }
-    // When the picker closes, don't let focus (and the keyboard) jump into the item's name field.
-    val focus = LocalFocusManager.current
-    LaunchedEffect(picker) { if (picker == null) { delay(250); focus.clearFocus() } }
-    if (settings) SettingsSheet(vm, snap, onClose = { settings = false })
-    pricePrompt?.let { id ->
-        val item = snap.items.firstOrNull { it.id == id }
-        if (item == null || market == null) pricePrompt = null
-        else PricePrompt(vm, item, market, onClose = { pricePrompt = null })
-    }
-    if (scanning) BarcodeScanner(onClose = { scanning = false }, onResult = { ean ->
-        scanning = false
-        vm.say("A procurar o código $ean…")
-        scope.launch {
-            when (val r = vm.scan(ean)) {
-                is AppViewModel.ScanResult.Matched -> if (r.needsPrice) pricePrompt = r.item.id
-                is AppViewModel.ScanResult.Unknown -> { vm.dismissToast(); scanned = r }
+/** Lista / Casa; the inner screen adds "Lista + Casa" side by side. */
+@Composable
+private fun TabBar(tab: Int, wide: Boolean, low: Int, onTab: (Int) -> Unit) {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxWidth().background(p.surface)) {
+        HorizontalDivider(color = p.line)
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().height(60.dp)) {
+            val tabs = if (wide) listOf(AppViewModel.TAB_LIST to "Lista", AppViewModel.TAB_BOTH to "Lista + Casa", AppViewModel.TAB_CASA to "Casa")
+            else listOf(AppViewModel.TAB_LIST to "Lista", AppViewModel.TAB_CASA to "Casa")
+            for ((i, label) in tabs) {
+                val on = tab == i
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.weight(1f).fillMaxHeight().clickable(role = Role.Tab) { onTab(i) }
+                        .semantics { contentDescription = label + if (i != AppViewModel.TAB_LIST && low > 0) ", $low a acabar" else "" },
+                ) {
+                    if (on) Box(Modifier.align(Alignment.TopCenter).width(48.dp).height(3.dp).background(p.ink, RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp)))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(label.uppercase(), fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = if (on) p.ink else p.muted)
+                        if (i != AppViewModel.TAB_LIST && low > 0) Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(20.dp).background(p.warn, CircleShape),
+                        ) { Text("$low", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    }
+                }
             }
         }
-    })
-    scanned?.let { r -> ScanLinkSheet(vm, r.ean, r.product, snap.items, market, onClose = { scanned = null }) }
+    }
 }
 
 @Composable
@@ -305,7 +390,7 @@ private fun Card(wide: Boolean, content: @Composable () -> Unit) {
 @Composable
 private fun Group(
     title: String, list: List<Item>, markets: List<Market>, view: String?, wide: Boolean, dim: Boolean, done: Boolean,
-    onToggle: (Item) -> Unit, onOpen: (Item) -> Unit,
+    onToggle: (Item) -> Unit, onOpen: (Item) -> Unit, onQty: (Item, Int) -> Unit,
 ) {
     val p = LocalPalette.current
     Column(Modifier.padding(top = 14.dp).alpha(if (dim) 0.62f else 1f)) {
@@ -313,14 +398,14 @@ private fun Group(
         Card(wide) {
             list.forEachIndexed { i, it ->
                 if (i > 0) HorizontalDivider(color = p.line)
-                ItemRow(it, markets, view, done, onToggle = { onToggle(it) }, onOpen = { onOpen(it) })
+                ItemRow(it, markets, view, done, onToggle = { onToggle(it) }, onOpen = { onOpen(it) }, onQty = { n -> onQty(it, n) })
             }
         }
     }
 }
 
 @Composable
-fun ItemRow(item: Item, markets: List<Market>, view: String?, done: Boolean, onToggle: () -> Unit, onOpen: () -> Unit) {
+fun ItemRow(item: Item, markets: List<Market>, view: String?, done: Boolean, onToggle: () -> Unit, onOpen: () -> Unit, onQty: ((Int) -> Unit)? = null) {
     val p = LocalPalette.current
     val price = displayPrice(item, view)
     val entry = item.products[view ?: price?.market ?: item.preferred]
@@ -344,7 +429,9 @@ fun ItemRow(item: Item, markets: List<Market>, view: String?, done: Boolean, onT
             Text(
                 buildAnnotatedString {
                     append(item.name)
-                    if (item.qty.isNotBlank()) withStyle(SpanStyle(color = p.muted, fontWeight = FontWeight.Normal)) { append(" × ${item.qty}") }
+                    // Planned packs (tracked items) or the typed quantity; in the cart the stepper shows it.
+                    val planned = if (item.stock != null && item.minStock > 0) "${plannedQty(item)}".takeIf { plannedQty(item) > 1 } else item.qty.ifBlank { null }
+                    if (!done && planned != null) withStyle(SpanStyle(color = p.muted, fontWeight = FontWeight.Normal)) { append(" × $planned") }
                 },
                 fontSize = 17.sp, fontWeight = FontWeight.Medium, color = if (done) p.muted else p.ink,
                 style = TextStyle(textDecoration = if (done) androidx.compose.ui.text.style.TextDecoration.LineThrough else null),
@@ -352,8 +439,13 @@ fun ItemRow(item: Item, markets: List<Market>, view: String?, done: Boolean, onT
             val line = sub.ifBlank { item.note }
             if (line.isNotBlank()) Text(line, fontSize = 13.sp, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (sub.isNotBlank() && item.note.isNotBlank()) Text(item.note, fontSize = 13.sp, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+            if (item.autoAdded && !done) Text(
+                "stock baixo · ${item.stock ?: 0} de ${item.minStock}", color = p.warn, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 3.dp).border(1.dp, p.warn, CircleShape).padding(horizontal = 8.dp, vertical = 1.dp),
+            )
             if (view == null) MarketBadges(item, markets)
         }
+        if (done && onQty != null) Stepper(cartCount(item), onQty, item.name)
         if (price != null) Box(Modifier.padding(vertical = 8.dp)) {
             PriceTag(price, if (view == null) markets.firstOrNull { it.id == price.market } else null)
         }
@@ -361,7 +453,7 @@ fun ItemRow(item: Item, markets: List<Market>, view: String?, done: Boolean, onT
 }
 
 @Composable
-private fun AddBar(items: List<Item>, markets: List<Market>, modifier: Modifier, onScan: () -> Unit, onAdd: (String, Item?) -> Unit) {
+private fun AddBar(items: List<Item>, markets: List<Market>, modifier: Modifier, navPad: Boolean = true, onScan: () -> Unit, onAdd: (String, Item?) -> Unit) {
     val p = LocalPalette.current
     var text by rememberSaveable { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
@@ -379,7 +471,7 @@ private fun AddBar(items: List<Item>, markets: List<Market>, modifier: Modifier,
     Column(
         modifier.fillMaxWidth()
             .background(Brush.verticalGradient(0f to Color.Transparent, 0.3f to p.bg))
-            .navigationBarsPadding().imePadding()
+            .then(if (navPad) Modifier.navigationBarsPadding() else Modifier).imePadding()
             .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -445,14 +537,14 @@ private fun remembered(it: Item, markets: List<Market>): String = it.products.en
 }.take(2).joinToString(", ")
 
 @Composable
-private fun ToastHost(vm: AppViewModel, modifier: Modifier) {
+fun ToastHost(vm: AppViewModel, modifier: Modifier, extra: Dp = 0.dp) {
     val p = LocalPalette.current
     val toast by vm.toast.collectAsState()
     val t = toast ?: return
     LaunchedEffect(t.id) { delay(4500); vm.dismissToast() }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.navigationBarsPadding().imePadding().padding(bottom = 84.dp, start = 16.dp, end = 16.dp)
+        modifier = modifier.navigationBarsPadding().imePadding().padding(bottom = 84.dp + extra, start = 16.dp, end = 16.dp)
             .widthIn(max = 560.dp).clip(RoundedCornerShape(12.dp)).background(p.ink).padding(start = 16.dp, end = 6.dp)
             .heightIn(min = 48.dp),
     ) {
@@ -472,4 +564,29 @@ fun PrimaryButton(label: String, small: Boolean = false, enabled: Boolean = true
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = if (small) 12.dp else 18.dp),
     ) { Text(label, color = p.actInk, fontWeight = FontWeight.Bold, fontSize = if (small) 14.sp else 16.sp) }
+}
+
+/** − n + for packs. Big enough to hit with a thumb while pushing a trolley. */
+@Composable
+fun Stepper(n: Int, onChange: (Int) -> Unit, label: String, min: Int = 0) {
+    val p = LocalPalette.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.height(40.dp).clip(RoundedCornerShape(10.dp)).border(1.5.dp, p.act, RoundedCornerShape(10.dp)),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(40.dp).clickable(enabled = n > min, role = Role.Button) { onChange(n - 1) }
+                .semantics { contentDescription = "Menos $label" },
+        ) { Text("−", color = if (n > min) p.act else p.line, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        Text(
+            "$n", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = p.ink,
+            modifier = Modifier.width(30.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(40.dp).clickable(role = Role.Button) { onChange(n + 1) }
+                .semantics { contentDescription = "Mais $label" },
+        ) { Text("+", color = p.act, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+    }
 }

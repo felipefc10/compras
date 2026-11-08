@@ -21,6 +21,13 @@ import pt.felipe.compras.data.Product
 import pt.felipe.compras.data.Snapshot
 import pt.felipe.compras.data.nameKey
 import pt.felipe.compras.data.toMap
+import com.google.firebase.firestore.FieldValue
+import pt.felipe.compras.logic.Restock
+import pt.felipe.compras.logic.autoListChanges
+import pt.felipe.compras.logic.cartCount
+import pt.felipe.compras.logic.isLow
+import pt.felipe.compras.logic.plannedQty
+import pt.felipe.compras.logic.restock
 import pt.felipe.compras.logic.needsRefresh
 import pt.felipe.compras.logic.packQty
 import pt.felipe.compras.logic.refreshEntry
@@ -44,6 +51,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Current market id, or null for "Todos". */
     val view: StateFlow<String?> = _view.asStateFlow()
 
+    companion object { const val TAB_LIST = 0; const val TAB_CASA = 1; const val TAB_BOTH = 2 }
+
+    private val _tab = MutableStateFlow(prefs.getInt("tab", TAB_LIST))
+    /** Which screen shows: the list, home stock, or both side by side (inner screen only). Remembered. */
+    val tab: StateFlow<Int> = _tab.asStateFlow()
+    fun setTab(t: Int) { _tab.value = t; prefs.edit().putInt("tab", t).apply() }
+
     private val _toast = MutableStateFlow<Toast?>(null)
     val toast: StateFlow<Toast?> = _toast.asStateFlow()
 
@@ -60,6 +74,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { ListRepo.signIn() }
             repo.observe(id).collect { s ->
                 _snap.value = s
+                applyStockRule(s.items)
                 scheduleRefresh(s.items)
             }
         }
@@ -108,21 +123,97 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun patch(itemId: String, fields: Map<String, Any?>) = repo.patch(id, itemId, fields)
 
-    /** Ticks/unticks. Returns true when the item just went into the cart without a price at the current market. */
+    /** Ticks/unticks. Ticking puts the planned number of packs in the cart. Returns true when the item just went into the cart without a price at the current market. */
     fun toggleCart(item: Item): Boolean {
-        patch(item.id, mapOf("inCart" to !item.inCart, "cartAt" to System.currentTimeMillis()))
+        patch(item.id, mapOf("inCart" to !item.inCart, "cartAt" to System.currentTimeMillis(), "cartQty" to if (item.inCart) 0 else plannedQty(item)))
         val market = _view.value ?: return false
         return !item.inCart && pt.felipe.compras.logic.priceAt(item, market) == null
     }
 
+    fun setCartQty(item: Item, n: Int) {
+        if (n < 1) { toggleCart(item); return }
+        patch(item.id, mapOf("cartQty" to n.coerceAtMost(99)))
+    }
+
+    private val _finished = MutableStateFlow<List<Restock>?>(null)
+    /** Summary of the last "Terminar compras", shown until closed. */
+    val finished: StateFlow<List<Restock>?> = _finished.asStateFlow()
+    fun closeFinished() { _finished.value = null }
+
+    /** Ticked items leave the list; tracked items get the bought packs added to their stock. */
     fun finishShopping() {
         val cart = items().filter { it.onList && it.inCart }
         if (cart.isEmpty()) return
         val now = System.currentTimeMillis()
-        repo.patchMany(id, cart.map { it.id to mapOf("onList" to false, "inCart" to false, "lastBought" to now) })
-        say(if (cart.size == 1) "1 item comprado" else "${cart.size} itens comprados") {
-            repo.patchMany(id, cart.map { it.id to mapOf("onList" to true, "inCart" to true) })
+        val lines = restock(cart)
+        repo.patchMany(id, lines.map { r ->
+            r.item.id to buildMap {
+                put("onList", false); put("inCart", false); put("lastBought", now); put("cartQty", 0)
+                put("autoAdded", false); put("snoozed", false)
+                if (r.item.stock != null) put("stock", FieldValue.increment(r.bought.toLong()))
+            }
+        })
+        _finished.value = lines
+    }
+
+    fun undoFinish() {
+        val lines = _finished.value ?: return
+        repo.patchMany(id, lines.map { r ->
+            r.item.id to buildMap {
+                put("onList", true); put("inCart", true); put("cartQty", r.bought); put("autoAdded", r.item.autoAdded)
+                if (r.item.stock != null) put("stock", FieldValue.increment(-r.bought.toLong()))
+            }
+        })
+        _finished.value = null
+    }
+
+    /** Off the list by hand. If it is low, it stays off until its count changes. */
+    fun removeFromList(item: Item) =
+        patch(item.id, mapOf("onList" to false, "inCart" to false, "cartQty" to 0, "autoAdded" to false, "snoozed" to isLow(item)))
+
+    /* ---------- stock at home ---------- */
+
+    private val ruled = mutableMapOf<String, Long>()
+
+    private fun applyStockRule(all: List<Item>) {
+        val now = System.currentTimeMillis()
+        // Each item changed once per version of it, so two phones or a slow sync can't make it flap.
+        val changes = autoListChanges(all, now).filter { (iid, _) ->
+            val v = all.first { it.id == iid }.updatedAt
+            if (ruled[iid] == v) false else { ruled[iid] = v; true }
         }
+        if (changes.isNotEmpty()) repo.patchMany(id, changes)
+    }
+
+    /** −1 / +1 at home. Counts are increments, so two phones tapping at once both count. */
+    fun adjustStock(item: Item, delta: Int) {
+        val cur = item.stock ?: 0
+        if (cur + delta < 0) return
+        patch(item.id, mapOf("stock" to FieldValue.increment(delta.toLong()), "snoozed" to false))
+        val after = cur + delta
+        val low = item.minStock > 0 && after < item.minStock && !item.onList
+        say("${item.name}: $after em casa" + if (low) " · vai para a lista" else "") {
+            patch(item.id, mapOf("stock" to FieldValue.increment(-delta.toLong())))
+        }
+    }
+
+    fun setStock(item: Item, n: Int) = patch(item.id, mapOf("stock" to n.coerceIn(0, 999), "snoozed" to false))
+    fun setMin(item: Item, n: Int) = patch(item.id, mapOf("minStock" to n.coerceIn(0, 99), "buyTo" to (item.buyTo.takeIf { it > n } ?: 0)))
+    fun setBuyTo(item: Item, n: Int) = patch(item.id, mapOf("buyTo" to if (n <= item.minStock) 0 else n.coerceAtMost(99)))
+    fun setPlace(item: Item, place: String) = patch(item.id, mapOf("place" to place))
+
+    fun track(item: Item) = patch(item.id, mapOf("stock" to (item.stock ?: 0)))
+    fun untrack(item: Item) = patch(item.id, mapOf("stock" to null, "minStock" to 0, "buyTo" to 0, "snoozed" to false))
+
+    /** Starts tracking an item by name (creating it, off the list, if it doesn't exist). Returns its id. */
+    fun trackByName(raw: String, existing: Item? = null): String? {
+        val name = raw.trim().replace(Regex("\\s+"), " ")
+        if (name.isEmpty()) return null
+        val found = existing ?: items().firstOrNull { it.nameKey == nameKey(name) }
+        if (found != null) { if (found.stock == null) track(found); return found.id }
+        val newId = "i-${System.currentTimeMillis().toString(36)}-${(1000..9999).random()}"
+        repo.save(id, Item(id = newId, name = name.replaceFirstChar { it.uppercase() }, nameKey = nameKey(name), stock = 0, addedAt = System.currentTimeMillis()))
+        return newId
     }
 
     /** Adds by name. An existing item comes back with everything it remembers. Returns the id of a new item. */
@@ -144,6 +235,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         )
         repo.save(id, item)
         say("${item.name} adicionado")
+        return newId
+    }
+
+    /** Creates an item from the new-item sheet, with the product chosen there (nothing is created before). Returns its id. */
+    fun createItem(
+        name: String, category: String, choice: Choice, at: Market?, results: List<Product>,
+        qty: Int, onList: Boolean, stock: Int?, min: Int,
+    ): String {
+        val now = System.currentTimeMillis()
+        val entry = when (choice) {
+            is Choice.Pick -> MarketEntry(Mode.PICK, picks = listOf(choice.product.copy(qty = packQty(choice.product))), checkedAt = 0)
+            Choice.Cheapest -> MarketEntry(Mode.CHEAPEST, term = name.trim(), best = pt.felipe.compras.logic.cheapestOf(results, ""), checkedAt = now)
+            Choice.NameOnly -> null
+        }
+        val newId = "i-${now.toString(36)}-${(1000..9999).random()}"
+        val clean = name.trim().replace(Regex("\\s+"), " ").replaceFirstChar { it.uppercase() }
+        val item = Item(
+            id = newId, name = clean, nameKey = nameKey(clean), category = category, qty = if (qty > 1) "$qty" else "",
+            markets = listOfNotNull(_view.value, if (entry != null) at?.id else null).distinct(),
+            products = if (entry != null && at != null) mapOf(at.id to entry) else emptyMap(),
+            onList = onList, addedAt = now, stock = stock, minStock = min,
+        )
+        repo.save(id, item)
+        say(if (onList) "${item.name} adicionado" else "${item.name}: a controlar em casa")
         return newId
     }
 
@@ -208,9 +323,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun scan(ean: String): ScanResult {
         val market = _view.value
         pt.felipe.compras.logic.findByEan(items(), ean, market)?.let { (item, _) ->
-            patch(item.id, mapOf("onList" to true, "inCart" to true, "cartAt" to System.currentTimeMillis()))
+            // Scanning something already in the cart means one more pack.
+            val n = if (item.onList && item.inCart) cartCount(item) + 1 else plannedQty(item)
+            patch(item.id, mapOf("onList" to true, "inCart" to true, "cartAt" to System.currentTimeMillis(), "cartQty" to n))
             val needs = market != null && pt.felipe.compras.logic.priceAt(item, market) == null
-            say("${item.name} no carrinho")
+            say(if (n > 1) "${item.name} ×$n no carrinho" else "${item.name} no carrinho")
             return ScanResult.Matched(item, needs)
         }
         return ScanResult.Unknown(ean, runCatching { stores.byBarcode(market, ean) }.getOrNull())

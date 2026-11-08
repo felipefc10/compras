@@ -57,6 +57,20 @@ data class Item(
     val addedAt: Long = 0,
     val lastBought: Long = 0,
     val updatedAt: Long = 0,
+    /** Packs at home; null = not tracked at home. */
+    val stock: Int? = null,
+    /** Below this the item goes on the list by itself (0 = no minimum). */
+    val minStock: Int = 0,
+    /** When buying, top up to this many (0 = up to the minimum). */
+    val buyTo: Int = 0,
+    /** Where it's kept: "" = derived from the category. */
+    val place: String = "",
+    /** Packs in the cart (0 = the planned quantity). */
+    val cartQty: Int = 0,
+    /** Put on the list by the stock rule (shows why). */
+    val autoAdded: Boolean = false,
+    /** Taken off the list by hand while low: don't re-add until the count changes. */
+    val snoozed: Boolean = false,
 )
 
 data class ListMeta(
@@ -103,6 +117,8 @@ fun Item.toMap(): Map<String, Any?> = mapOf(
     "products" to products.mapValues { it.value.toMap() },
     "onList" to onList, "inCart" to inCart, "cartAt" to cartAt, "addedAt" to addedAt,
     "lastBought" to lastBought, "updatedAt" to updatedAt,
+    "stock" to stock, "minStock" to minStock, "buyTo" to buyTo, "place" to place, "cartQty" to cartQty,
+    "autoAdded" to autoAdded, "snoozed" to snoozed,
 )
 
 fun itemFrom(id: String, m: Map<String, Any?>): Item = Item(
@@ -114,6 +130,8 @@ fun itemFrom(id: String, m: Map<String, Any?>): Item = Item(
         ?.mapNotNull { (k, v) -> if (k is String && v is Map<*, *>) k to entryFrom(v) else null }?.toMap() ?: emptyMap(),
     onList = m["onList"].bool(), inCart = m["inCart"].bool(), cartAt = m["cartAt"].lng(),
     addedAt = m["addedAt"].lng(), lastBought = m["lastBought"].lng(), updatedAt = m["updatedAt"].lng(),
+    stock = (m["stock"] as? Number)?.toInt()?.coerceAtLeast(0), minStock = m["minStock"].lng().toInt(), buyTo = m["buyTo"].lng().toInt(),
+    place = m["place"].str(), cartQty = m["cartQty"].lng().toInt(), autoAdded = m["autoAdded"].bool(), snoozed = m["snoozed"].bool(),
 )
 
 fun Market.toMap(): Map<String, Any?> =

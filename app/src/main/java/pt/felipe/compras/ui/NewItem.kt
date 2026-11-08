@@ -1,0 +1,266 @@
+package pt.felipe.compras.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+import pt.felipe.compras.data.Item
+import pt.felipe.compras.data.Market
+import pt.felipe.compras.data.Mode
+import pt.felipe.compras.data.Product
+import pt.felipe.compras.logic.cheapestOf
+import pt.felipe.compras.logic.eur
+import pt.felipe.compras.logic.guessCategory
+
+/** What the new item will be at one market: a chosen product, "the cheapest" for the name, or just the name. */
+sealed interface Choice {
+    data object NameOnly : Choice
+    data object Cheapest : Choice
+    data class Pick(val product: Product) : Choice
+}
+
+/**
+ * One step to add something new: the shop search runs as soon as the sheet opens, so you tap the product
+ * (or "any brand") and the item is created with it. Nothing is created until you confirm.
+ * [forStock] = opened from Casa: asks how many you have and the minimum instead of how many to buy.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, markets: List<Market>, view: Market?, forStock: Boolean, onDone: (String?) -> Unit) {
+    val p = LocalPalette.current
+    var name by remember { mutableStateOf(initialName.trim().replaceFirstChar { it.uppercase() }) }
+    var category by remember { mutableStateOf(guessCategory(initialName, items)) }
+    val online = markets.filter { it.online }
+    // Search where you are; at a market without online prices (or "Todos"), search your first online market.
+    var searchAt by remember { mutableStateOf(view?.takeIf { it.online } ?: online.firstOrNull()) }
+    var choice by remember { mutableStateOf<Choice>(Choice.NameOnly) }
+    var results by remember { mutableStateOf<List<Product>?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var qty by remember { mutableIntStateOf(1) }
+    var have by remember { mutableIntStateOf(0) }
+    var min by remember { mutableIntStateOf(if (forStock) 1 else 0) }
+
+    // Open on the results, not the keyboard: the name is already typed.
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    val sink = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { repeat(3) { delay(200); runCatching { sink.requestFocus() }; keyboard?.hide() } }
+
+    // Search after typing stops, and whenever the market changes.
+    LaunchedEffect(name, searchAt) {
+        val m = searchAt ?: return@LaunchedEffect
+        if (name.isBlank()) return@LaunchedEffect
+        delay(if (results == null) 0 else 600)
+        loading = true; error = null
+        val r = runCatching { vm.stores.search(m.id, name.trim()) }
+        r.onSuccess { results = it; if (choice is Choice.Pick) choice = Choice.NameOnly }
+            .onFailure { error = "Não foi possível pesquisar no ${m.name}." }
+        loading = false
+    }
+
+    fun confirm() {
+        if (name.isBlank()) return
+        val id = vm.createItem(
+            name = name, category = category, choice = choice, at = searchAt, results = results.orEmpty(),
+            qty = qty, onList = !forStock, stock = if (forStock) have else null, min = if (forStock) min else 0,
+        )
+        onDone(id)
+    }
+
+    ModalBottomSheet(onDismissRequest = { onDone(null) }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.94f).navigationBarsPadding().imePadding()) {
+            Box(Modifier.size(1.dp).focusRequester(sink).focusable())
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                Text(if (forStock) "CONTROLAR EM CASA" else "NOVO ITEM", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp, color = p.ink)
+                OutlinedTextField(
+                    name, { name = it }, singleLine = true, label = { Text("Nome") }, colors = fieldColors(),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { }),
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                )
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Categoria: ", color = p.muted, fontSize = 14.sp)
+                    CategoryMenu(category) { category = it }
+                }
+                if (online.isNotEmpty()) {
+                    Text("Que produto?", color = p.ink, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (m in online) MarketChip(m, m.id == searchAt?.id) { if (searchAt?.id != m.id) { searchAt = m; results = null; choice = Choice.NameOnly } }
+                    }
+                }
+            }
+            LazyColumn(Modifier.weight(1f).padding(top = 8.dp)) {
+                item(key = "name-only") {
+                    OptionRow("Só o nome", "Escolhes a marca na loja", choice == Choice.NameOnly) { choice = Choice.NameOnly }
+                }
+                if (searchAt != null) item(key = "cheapest") {
+                    val best = results?.let { cheapestOf(it, "") }
+                    OptionRow(
+                        "Qualquer marca: o mais barato",
+                        "No ${searchAt!!.name}, por kg/L" + (best?.let { " — agora ${it.name}, ${eur(it.price)}" } ?: ""),
+                        choice == Choice.Cheapest,
+                    ) { choice = Choice.Cheapest }
+                }
+                when {
+                    loading && results == null -> item(key = "loading") { Hint("A pesquisar no ${searchAt?.name}…") }
+                    error != null -> item(key = "error") { Hint(error!!, p.danger) }
+                    results?.isEmpty() == true -> item(key = "none") { Hint("Nada encontrado para “$name”. Experimenta outro nome.") }
+                }
+                items(results.orEmpty(), key = { "r-" + it.id }) { r ->
+                    val sel = (choice as? Choice.Pick)?.product?.id == r.id
+                    ProductRow(r, sel) { choice = if (sel) Choice.NameOnly else Choice.Pick(r) }
+                }
+            }
+            HorizontalDivider(color = p.line)
+            Column(Modifier.padding(16.dp)) {
+                if (forStock) {
+                    LineStepper("Tenho", "embalagens em casa", have, { have = it })
+                    LineStepper("Mínimo", "abaixo disto vai para a lista", min, { min = it })
+                } else LineStepper("Quantos?", "embalagens a comprar", qty, { qty = it }, low = 1)
+                Spacer(Modifier.height(10.dp))
+                val what = when (val c = choice) {
+                    is Choice.Pick -> c.product.name
+                    Choice.Cheapest -> "o mais barato"
+                    Choice.NameOnly -> null
+                }
+                PrimaryButton(
+                    (if (forStock) "Controlar" else "Adicionar à lista") + (what?.let { " · $it" } ?: ""),
+                    enabled = name.isNotBlank(), modifier = Modifier.fillMaxWidth(),
+                ) { confirm() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LineStepper(label: String, hint: String, n: Int, onChange: (Int) -> Unit, low: Int = 0) {
+    val p = LocalPalette.current
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(label, color = p.ink, fontWeight = FontWeight.Medium)
+            Text(hint, color = p.muted, fontSize = 13.sp)
+        }
+        Stepper(n, onChange, label, min = low)
+    }
+}
+
+@Composable
+private fun Hint(text: String, color: Color = LocalPalette.current.muted) =
+    Text(text, color = color, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+
+@Composable
+private fun MarketChip(m: Market, on: Boolean, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
+        modifier = Modifier.height(38.dp).clip(CircleShape).background(if (on) p.ink else p.surface)
+            .border(1.dp, if (on) p.ink else p.line, CircleShape).clickable(role = Role.Tab, onClick = onClick).padding(horizontal = 14.dp),
+    ) {
+        Box(Modifier.size(9.dp).background(Color(m.color), RoundedCornerShape(3.dp)))
+        Text(m.name, color = if (on) p.bg else p.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun Tick(on: Boolean) {
+    val p = LocalPalette.current
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.size(26.dp).background(if (on) p.ok else Color.Transparent, CircleShape).border(2.dp, if (on) p.ok else p.line, CircleShape),
+    ) { if (on) Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(16.dp)) }
+}
+
+@Composable
+private fun OptionRow(title: String, sub: String, on: Boolean, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().background(if (on) p.tag.copy(alpha = 0.22f) else Color.Transparent)
+            .clickable(role = Role.RadioButton, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Medium, color = p.ink)
+            Text(sub, fontSize = 13.sp, color = p.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Tick(on)
+    }
+    HorizontalDivider(color = p.line)
+}
+
+@Composable
+private fun ProductRow(r: Product, sel: Boolean, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().background(if (sel) p.tag.copy(alpha = 0.22f) else Color.Transparent)
+            .clickable(role = Role.RadioButton, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp)
+            .semantics { contentDescription = "Escolher ${r.name}" },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        AsyncImage(r.image, null, Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)).background(Color.White))
+        Column(Modifier.weight(1f)) {
+            Text(r.name, fontWeight = FontWeight.Medium, fontSize = 15.sp, color = p.ink)
+            Text(listOfNotNull(r.size.ifBlank { null }, r.unitPrice?.let { "${eur(it)}/${r.unit}" }).joinToString(" · "), fontSize = 13.sp, color = p.muted)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            if (r.promo) Text("PROMO", color = Color.White, fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 10.sp,
+                modifier = Modifier.background(p.danger, RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp))
+            Text(eur(r.price), fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = p.ink)
+        }
+        Tick(sel)
+    }
+    HorizontalDivider(color = p.line)
+}

@@ -20,18 +20,18 @@ import pt.felipe.compras.R
 @Immutable
 data class Palette(
     val bg: Color, val surface: Color, val ink: Color, val muted: Color, val line: Color,
-    val tag: Color, val tagInk: Color, val act: Color, val actInk: Color, val ok: Color, val danger: Color,
+    val tag: Color, val tagInk: Color, val act: Color, val actInk: Color, val ok: Color, val danger: Color, val warn: Color,
 )
 
 val Light = Palette(
     bg = Color(0xFFF2F4F6), surface = Color.White, ink = Color(0xFF13202E), muted = Color(0xFF5B6977),
     line = Color(0xFFDDE3E9), tag = Color(0xFFFFD43B), tagInk = Color(0xFF13202E), act = Color(0xFF1E4FD8),
-    actInk = Color.White, ok = Color(0xFF128A5C), danger = Color(0xFFC3283A),
+    actInk = Color.White, ok = Color(0xFF128A5C), danger = Color(0xFFC3283A), warn = Color(0xFFB45A00),
 )
 val Dark = Palette(
     bg = Color(0xFF0D1218), surface = Color(0xFF161E28), ink = Color(0xFFE7EDF3), muted = Color(0xFF8E9BA8),
     line = Color(0xFF253140), tag = Color(0xFFF6CB2F), tagInk = Color(0xFF13202E), act = Color(0xFF6E8FFF),
-    actInk = Color(0xFF0D1218), ok = Color(0xFF3CC48A), danger = Color(0xFFFF6B7A),
+    actInk = Color(0xFF0D1218), ok = Color(0xFF3CC48A), danger = Color(0xFFFF6B7A), warn = Color(0xFFF0A040),
 )
 
 val LocalPalette = staticCompositionLocalOf { Light }
