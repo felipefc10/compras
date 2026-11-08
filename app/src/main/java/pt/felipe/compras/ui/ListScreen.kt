@@ -125,8 +125,9 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     var receiptRows by remember { mutableStateOf<List<String>>(emptyList()) }
     var receiptImage by remember { mutableStateOf<android.net.Uri?>(null) }
     var receiptFrom by remember { mutableStateOf("foto") }
+    var receiptPdf by remember { mutableStateOf<ByteArray?>(null) }
     val receiptInput = rememberReceiptInput(
-        onText = { rows, uri -> receiptRows = rows; receiptImage = uri; receiptFrom = "foto"; receipt = pt.felipe.compras.logic.parseReceipt(rows) },
+        onText = { rows, uri -> receiptRows = rows; receiptImage = uri; receiptPdf = null; receiptFrom = "foto"; receipt = pt.felipe.compras.logic.parseReceipt(rows) },
         onError = { vm.say(it) },
     )
     var linkQueue by remember { mutableStateOf<List<Triple<String, Int, Boolean>>>(emptyList()) } // barcode, packs, from put-away
@@ -204,14 +205,20 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
         onContinente = { receiptSource = false; storeWeb = true },
         onClose = { receiptSource = false },
     )
-    if (storeWeb) StoreAccountWeb("https://www.continente.pt/", "Conta Continente", onText = { rows ->
-        val r = pt.felipe.compras.logic.parseReceipt(rows)
-        if (!pt.felipe.compras.logic.looksLikeReceipt(rows, r)) "Esta página não é uma fatura. Abre a fatura e toca em Importar."
-        else { storeWeb = false; receiptRows = rows; receiptImage = null; receiptFrom = "continente-web"; receipt = if (r.store == null) r.copy(store = "continente") else r; null }
-    }, onClose = { storeWeb = false })
+    if (storeWeb) ContinenteFetch(
+        amount = vm.lastShop?.takeIf { it.first == java.time.LocalDate.now().toString() }?.second,
+        onPdf = { bytes, _ ->
+            val rows = pt.felipe.compras.logic.PdfText.rows(bytes)
+            val r = pt.felipe.compras.logic.parseReceipt(rows)
+            storeWeb = false
+            if (r.lines.isEmpty()) vm.say("O talão não tem linhas de produtos que se consigam ler.")
+            else { receiptRows = rows; receiptImage = null; receiptPdf = bytes; receiptFrom = "cartao-continente"; receipt = if (r.store == null) r.copy(store = "continente") else r }
+        },
+        onClose = { storeWeb = false },
+    )
     receipt?.let { r ->
         ReceiptReviewSheet(vm, r, snap.items, markets) { applied ->
-            vm.archiveReceipt(receiptImage, receiptFrom, receiptRows, r, applied)
+            vm.archiveReceipt(receiptImage, receiptFrom, receiptRows, r, applied, receiptPdf)
             receipt = null
         }
     }

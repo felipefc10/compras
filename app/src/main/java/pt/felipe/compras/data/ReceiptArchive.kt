@@ -39,10 +39,11 @@ object ReceiptArchive {
     }.getOrNull()
 
     /** Saves one receipt on the phone. Returns its id. */
-    suspend fun save(ctx: Context, image: Uri?, source: String, rows: List<String>, store: String?, parsed: List<Map<String, Any?>>, applied: List<Map<String, Any?>>): String =
+    suspend fun save(ctx: Context, image: Uri?, source: String, rows: List<String>, store: String?, parsed: List<Map<String, Any?>>, applied: List<Map<String, Any?>>, pdf: ByteArray? = null): String =
         withContext(Dispatchers.IO) {
             val id = "r-" + System.currentTimeMillis().toString(36)
             image?.let { compress(ctx, it) }?.let { File(dir(ctx), "$id.jpg").writeBytes(it) }
+            pdf?.let { File(dir(ctx), "$id.pdf").writeBytes(it) }
             val json = JSONObject()
                 .put("at", System.currentTimeMillis()).put("source", source).put("store", store ?: JSONObject.NULL)
                 .put("rows", JSONArray(rows)).put("parsed", JSONArray(parsed.map(::JSONObject))).put("applied", JSONArray(applied.map(::JSONObject)))
@@ -66,7 +67,7 @@ object ReceiptArchive {
     }
 
     private const val README = """Talões lidos pela app Compras.
-Cada talão tem <id>.jpg (a foto) e <id>.json com:
+Cada talão tem <id>.jpg (a foto) ou <id>.pdf (talão digital) e <id>.json com:
   rows    - o texto que o telemóvel leu, linha a linha
   parsed  - o que a app percebeu (produto, quantidade, preço)
   applied - o que confirmaste (item, quantidade, preço por embalagem)
