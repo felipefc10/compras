@@ -73,7 +73,7 @@ import pt.felipe.compras.logic.eur
 import pt.felipe.compras.logic.isLow
 import pt.felipe.compras.logic.shelves
 
-/** What's at home: low items first, then by place, each with − count +. */
+/** What's at home: low items first, then by category, each with − count +. */
 @Composable
 fun CasaPane(
     vm: AppViewModel, snap: Snapshot, modifier: Modifier, navPad: Boolean, onOpen: (String) -> Unit, onNew: (String, Boolean) -> Unit,

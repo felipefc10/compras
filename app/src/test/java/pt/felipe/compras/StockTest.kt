@@ -14,7 +14,6 @@ import pt.felipe.compras.logic.cartCount
 import pt.felipe.compras.logic.cartTotal
 import pt.felipe.compras.logic.isLow
 import pt.felipe.compras.logic.guessCategory
-import pt.felipe.compras.logic.placeOf
 import pt.felipe.compras.logic.plannedQty
 import pt.felipe.compras.logic.restock
 import pt.felipe.compras.logic.shelves
@@ -26,7 +25,7 @@ class StockTest {
             onList = onList, inCart = inCart, autoAdded = auto, snoozed = snoozed, cartQty = cartQty)
 
     @Test fun `stock fields survive the database round trip, and old items stay untracked`() {
-        val i = item("Leite", stock = 2, min = 3, buyTo = 5, auto = true).copy(place = "Frigorífico", cartQty = 4)
+        val i = item("Leite", stock = 2, min = 3, buyTo = 5, auto = true).copy(cartQty = 4)
         assertEquals(i, itemFrom(i.id, i.toMap()))
         assertEquals(null, itemFrom("x", mapOf("name" to "Sal")).stock)
     }
@@ -76,18 +75,17 @@ class StockTest {
         assertEquals(null, r[1].after)
     }
 
-    @Test fun `casa groups low items first, then by place`() {
+    @Test fun `casa groups low items first, then by category`() {
         val s = shelves(listOf(
             item("Leite", stock = 1, min = 2, category = "Laticínios e ovos"),
             item("Iogurte", stock = 6, min = 4, category = "Laticínios e ovos"),
             item("Lixívia", stock = 1, category = "Limpeza"),
-            item("Arroz", stock = 2).copy(place = "Garagem"),
+            item("Arroz", stock = 2, category = "Coisa estranha"),
             item("Sal"),
         ))
         assertEquals(listOf("Leite"), s.low.map { it.name })
-        assertEquals(listOf("Frigorífico", "Limpeza", "Garagem"), s.places.map { it.first })
+        assertEquals(listOf("Laticínios e ovos", "Limpeza", "Outros"), s.places.map { it.first })
         assertEquals(4, s.tracked)
-        assertEquals("Congelador", placeOf(item("Ervilhas", category = "Congelados")))
     }
 
     @Test fun `new items get a sensible category`() {

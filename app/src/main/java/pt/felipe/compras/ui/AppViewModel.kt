@@ -234,7 +234,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setStock(item: Item, n: Int) = patch(item.id, mapOf("stock" to n.coerceIn(0, 999), "snoozed" to false))
     fun setMin(item: Item, n: Int) = patch(item.id, mapOf("minStock" to n.coerceIn(0, 99), "buyTo" to (item.buyTo.takeIf { it > n } ?: 0)))
     fun setBuyTo(item: Item, n: Int) = patch(item.id, mapOf("buyTo" to if (n <= item.minStock) 0 else n.coerceAtMost(99)))
-    fun setPlace(item: Item, place: String) = patch(item.id, mapOf("place" to place))
+    fun setMinBuyTo(item: Item, min: Int, to: Int) = patch(item.id, mapOf("minStock" to min, "buyTo" to if (to > min) to else 0))
 
     fun track(item: Item) = patch(item.id, mapOf("stock" to (item.stock ?: 0)))
     fun untrack(item: Item) = patch(item.id, mapOf("stock" to null, "minStock" to 0, "buyTo" to 0, "snoozed" to false))
@@ -403,7 +403,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (h !== item.history) patch(itemId, mapOf("history" to h.map { mapOf("m" to it.market, "t" to it.at, "p" to it.price) }))
     }
 
-    fun setExpiry(item: Item, at: Long) = patch(item.id, mapOf("expiry" to at))
+    /** Keeps the receipt (photo, text, what was read, what you confirmed) on the phone, then uploads it. */
+    fun archiveReceipt(image: android.net.Uri?, source: String, rows: List<String>, receipt: pt.felipe.compras.logic.Receipt, applied: List<ReceiptApply>) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            runCatching {
+                pt.felipe.compras.data.ReceiptArchive.save(
+                    ctx, image, source, rows, receipt.store,
+                    parsed = receipt.lines.map { mapOf("text" to it.text, "qty" to it.qty, "price" to it.price, "unitPrice" to it.unitPrice) },
+                    applied = applied.map { a -> mapOf("text" to a.text, "itemId" to a.itemId, "item" to (item(a.itemId)?.name ?: ""), "qty" to a.qty, "unitPrice" to a.unitPrice) },
+                )
+            }
+        }
+    }
+
+    /** Shares all saved receipts as one ZIP (to the Claude app, Drive, e-mail…). */
+    fun exportReceipts() {
+        val ctx = getApplication<Application>()
+        if (pt.felipe.compras.data.ReceiptArchive.count(ctx) == 0) { say("Ainda não há talões guardados"); return }
+        viewModelScope.launch {
+            runCatching { pt.felipe.compras.data.ReceiptArchive.exportZip(ctx) }.onSuccess { zip ->
+                val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", zip)
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("application/zip")
+                    .putExtra(android.content.Intent.EXTRA_STREAM, uri).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                ctx.startActivity(android.content.Intent.createChooser(send, "Exportar talões").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }.onFailure { say("Não foi possível exportar os talões") }
+        }
+    }
 
     /** One receipt line the user confirmed: which item, how many packs, and the price paid per pack. */
     data class ReceiptApply(val text: String, val itemId: String, val qty: Int, val unitPrice: Double)

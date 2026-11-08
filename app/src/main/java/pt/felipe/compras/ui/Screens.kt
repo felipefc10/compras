@@ -179,6 +179,17 @@ fun SettingsSheet(vm: AppViewModel, snap: Snapshot, onClose: () -> Unit) {
                 TextButton(onClick = { vm.checkUpdate(manual = true) }) { Text("Procurar atualização") }
             }
             UpdateBanner(vm)
+
+            SectionLabel("Talões", Modifier.padding(top = 18.dp, bottom = 4.dp))
+            val saved = remember { pt.felipe.compras.data.ReceiptArchive.count(ctx) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (saved == 1) "1 talão guardado neste telemóvel" else "$saved talões guardados neste telemóvel",
+                    color = p.ink, modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { vm.exportReceipts() }, enabled = saved > 0) { Text("Exportar") }
+            }
+            Text("Fotos, texto lido e as tuas correções, num ZIP para partilhar e melhorar a leitura.", color = p.muted, fontSize = 13.sp)
         }
     }
 

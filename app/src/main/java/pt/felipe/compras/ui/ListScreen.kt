@@ -122,8 +122,12 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     var receiptSource by rememberSaveable { mutableStateOf(false) }
     var storeWeb by rememberSaveable { mutableStateOf(false) }
     var receipt by remember { mutableStateOf<pt.felipe.compras.logic.Receipt?>(null) }
+    // Kept with the receipt so it can be archived (photo + text + corrections) once reviewed.
+    var receiptRows by remember { mutableStateOf<List<String>>(emptyList()) }
+    var receiptImage by remember { mutableStateOf<android.net.Uri?>(null) }
+    var receiptFrom by remember { mutableStateOf("foto") }
     val receiptInput = rememberReceiptInput(
-        onText = { rows -> receipt = pt.felipe.compras.logic.parseReceipt(rows) },
+        onText = { rows, uri -> receiptRows = rows; receiptImage = uri; receiptFrom = "foto"; receipt = pt.felipe.compras.logic.parseReceipt(rows) },
         onError = { vm.say(it) },
     )
     var homeHit by remember { mutableStateOf<Item?>(null) }
@@ -205,9 +209,14 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     if (storeWeb) StoreAccountWeb("https://www.continente.pt/", "Conta Continente", onText = { rows ->
         val r = pt.felipe.compras.logic.parseReceipt(rows)
         if (r.lines.isEmpty()) vm.say("Esta página não tem linhas de talão. Abre a fatura da compra e toca outra vez em Importar.")
-        else { storeWeb = false; receipt = if (r.store == null) r.copy(store = "continente") else r }
+        else { storeWeb = false; receiptRows = rows; receiptImage = null; receiptFrom = "continente-web"; receipt = if (r.store == null) r.copy(store = "continente") else r }
     }, onClose = { storeWeb = false })
-    receipt?.let { r -> ReceiptReviewSheet(vm, r, snap.items, markets) { receipt = null } }
+    receipt?.let { r ->
+        ReceiptReviewSheet(vm, r, snap.items, markets) { applied ->
+            vm.archiveReceipt(receiptImage, receiptFrom, receiptRows, r, applied)
+            receipt = null
+        }
+    }
     if (homeScanning) BarcodeScanner(title = "Em casa: lê o código", onClose = { homeScanning = false }, onResult = { ean ->
         homeScanning = false
         scope.launch {
