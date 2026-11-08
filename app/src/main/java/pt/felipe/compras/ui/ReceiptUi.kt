@@ -1,12 +1,7 @@
 package pt.felipe.compras.ui
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
-import android.webkit.CookieManager
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -26,7 +21,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -34,7 +28,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Store
@@ -42,7 +35,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -70,8 +62,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -113,7 +103,7 @@ fun ReceiptSourceSheet(onPhoto: () -> Unit, onImage: () -> Unit, onContinente: (
             Text("O que compraste entra em casa, sai da lista, e os preços pagos ficam guardados.", color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
             SourceRow(Icons.Rounded.PhotoCamera, "Fotografar o talão", "Em papel, de qualquer loja") { onPhoto() }
             SourceRow(Icons.Rounded.PhotoLibrary, "Escolher imagem", "Uma foto ou captura de ecrã de um talão") { onImage() }
-            SourceRow(Icons.Rounded.Store, "Conta Continente", "Entra no site e abre a fatura da compra") { onContinente() }
+            SourceRow(Icons.Rounded.Store, "Talão do Cartão Continente", "Vai buscar sozinho o talão digital da última compra") { onContinente() }
         }
     }
 }
@@ -284,48 +274,3 @@ private fun ChooseItemDialog(text: String, items: List<Item>, onCreate: (String)
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }
-
-/**
- * The Continente site inside the app. You sign in yourself on Continente's own page (the app never sees the
- * password; the site's session cookie stays in this phone's WebView), open the purchase's invoice, and tap Importar.
- */
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-/** [onText] returns a message to show when the page isn't a receipt (null = accepted). */
-fun StoreAccountWeb(start: String, title: String, onText: (List<String>) -> String?, onClose: () -> Unit) {
-    val p = LocalPalette.current
-    var web by remember { mutableStateOf<WebView?>(null) }
-    var problem by remember { mutableStateOf<String?>(null) }
-    BackHandler { if (web?.canGoBack() == true) web?.goBack() else onClose() }
-    Column(Modifier.fillMaxSize().zIndex(10f).background(p.surface).statusBarsPadding().navigationBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, contentDescription = "Fechar", tint = p.ink) }
-            Column(Modifier.weight(1f)) {
-                Text(title, color = p.ink, fontWeight = FontWeight.Bold)
-                Text(problem ?: "Entra na tua conta e abre a fatura da compra", color = if (problem != null) p.warn else p.muted, fontSize = 12.sp, fontWeight = if (problem != null) FontWeight.Bold else FontWeight.Normal)
-            }
-            PrimaryButton("Importar", small = true) {
-                web?.evaluateJavascript("(function(){return document.body.innerText})()") { raw ->
-                    val txt = runCatching { kotlinx.serialization.json.Json.decodeFromString<String>(raw) }.getOrDefault("")
-                    problem = onText(txt.lines())
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-        }
-        HorizontalDivider(color = p.line)
-        AndroidView(
-            factory = { c ->
-                WebView(c).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    CookieManager.getInstance().setAcceptCookie(true)
-                    webViewClient = WebViewClient()
-                    loadUrl(start)
-                    web = this
-                }
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
-    }
-}
-

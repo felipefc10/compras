@@ -186,7 +186,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         })
         _finished.value = lines
+        val total = pt.felipe.compras.logic.cartTotal(cart, _view.value)
+        lastShop = java.time.LocalDate.now().toString() to total.sum.takeIf { total.priced > 0 }
     }
+
+    /** Day and cart total of the last "Terminar compras", to pick the matching receipt. */
+    var lastShop: Pair<String, Double?>? = null
+        private set
 
     fun undoFinish() {
         val lines = _finished.value ?: return
@@ -426,12 +432,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Keeps the receipt (photo, text, what was read, what you confirmed) on the phone, then uploads it. */
-    fun archiveReceipt(image: android.net.Uri?, source: String, rows: List<String>, receipt: pt.felipe.compras.logic.Receipt, applied: List<ReceiptApply>) {
+    fun archiveReceipt(image: android.net.Uri?, source: String, rows: List<String>, receipt: pt.felipe.compras.logic.Receipt, applied: List<ReceiptApply>, pdf: ByteArray? = null) {
         val ctx = getApplication<Application>()
         viewModelScope.launch {
             runCatching {
                 pt.felipe.compras.data.ReceiptArchive.save(
-                    ctx, image, source, rows, receipt.store,
+                    ctx, image, source, rows, receipt.store, pdf = pdf,
                     parsed = receipt.lines.map { mapOf("text" to it.text, "qty" to it.qty, "price" to it.price, "unitPrice" to it.unitPrice) },
                     applied = applied.map { a -> mapOf("text" to a.text, "itemId" to a.itemId, "item" to (item(a.itemId)?.name ?: ""), "qty" to a.qty, "unitPrice" to a.unitPrice) },
                 )

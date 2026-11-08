@@ -7,7 +7,8 @@ import kotlin.math.round
 /** One product line on a receipt. [qty] = packs (weighed items count as 1). [price] = line total. */
 data class ReceiptLine(val text: String, val qty: Int, val price: Double, val unitPrice: Double)
 
-data class Receipt(val store: String?, val total: Double?, val lines: List<ReceiptLine>)
+/** [subtotal] = before card/coupon discounts (what Cartão Continente lists as the purchase value). */
+data class Receipt(val store: String?, val total: Double?, val lines: List<ReceiptLine>, val subtotal: Double? = null)
 
 private val PRICE_END = Regex("""(-?\d{1,4}[.,]\d{2})\s*(?:€|EUR)?\s*[A-Z]?\s*%?\s*$""")
 private val QTY = Regex("""^\s*(\d+(?:[.,]\d+)?)\s*(un|uni|kg|g)?\s*[xX×*]\s*(\d{1,4}[.,]\d{2})""", RegexOption.IGNORE_CASE)
@@ -17,6 +18,8 @@ private val SKIP = listOf(
     "data", "hora", "operador", "caixa", "loja", "morada", "tel", "www", "processado", "documento", "original",
     "a transportar", "transporte", "artigos", "n.º", "vale", "cupao", "cupoes",
 )
+/** VAT class printed before a product: "(C) ", "C) ", "NS ". */
+private val VAT_MARK = Regex("""^(?:\(?[A-Z]\)|NS)\s+""")
 private val DISCOUNT = listOf("desconto", "poupanca", "promocao", "oferta", "desc.")
 private val STORES = listOf(
     "continente" to listOf("continente", "modelo continente", "sonae"),
@@ -47,12 +50,17 @@ fun parseReceipt(rows: List<String>): Receipt {
     val store = STORES.firstOrNull { (_, keys) -> keys.any { head.contains(it) } }?.first
     var total: Double? = null
     val out = mutableListOf<ReceiptLine>()
+    var subtotal: Double? = null
+    var ended = false // after SUBTOTAL/TOTAL only payment, card and tax rows follow
     var pendingQty: Pair<Int, Double>? = null // a quantity row printed above its product
+    var pendingName: String? = null // a product row whose "N X price total" comes on the next row
 
     for (row in clean) {
         val k = nameKey(row)
         val price = PRICE_END.find(row)?.groupValues?.get(1)?.let(::num)
-        if (k.startsWith("total") || k.contains(" total ") || k.startsWith("a pagar")) { if (price != null && total == null) total = price; continue }
+        if (k.startsWith("subtotal")) { if (price != null && subtotal == null) subtotal = price; ended = true; continue }
+        if (k.startsWith("total") || k.contains(" total ") || k.startsWith("a pagar")) { if (price != null && total == null) total = price; ended = true; continue }
+        if (ended) continue
         if (price != null && (price < 0 || DISCOUNT.any { k.startsWith(it) })) {
             val last = out.lastOrNull() ?: continue
             val p = r2(last.price - kotlin.math.abs(price))
@@ -60,6 +68,13 @@ fun parseReceipt(rows: List<String>): Receipt {
             continue
         }
         if (SKIP.any { k.startsWith(it) || k.contains(" $it ") }) continue
+        if (k.contains("deposito") && price != null) continue
+
+        // "(C)  KETCHUP NATURAL CONTINENTE 560G" with its quantity and price on the next row.
+        if (price == null && !row.endsWith(":") && VAT_MARK.containsMatchIn(row) && QTY.find(row) == null) {
+            pendingName = VAT_MARK.replace(row, "").trim().takeIf { it.count(Char::isLetter) >= 3 }
+            continue
+        }
 
         val q = QTY.find(row)
         if (q != null) {
@@ -70,7 +85,13 @@ fun parseReceipt(rows: List<String>): Receipt {
             // A price at the end only counts as the line total if it comes after "N x unit".
             val endPrice = PRICE_END.find(row)?.takeIf { it.range.first > q.range.last }?.groupValues?.get(1)?.let(::num)
             val lineTotal = endPrice ?: r2(n * num(q.groupValues[3]))
-            if (name.count(Char::isLetter) >= 3) { out += ReceiptLine(name.trim(), packs, lineTotal, r2(lineTotal / packs)); continue }
+            if (name.count(Char::isLetter) >= 3) { out += ReceiptLine(name.trim(), packs, lineTotal, r2(lineTotal / packs)); pendingName = null; continue }
+            val pn = pendingName
+            if (pn != null) {
+                pendingName = null
+                if (!nameKey(pn).contains("deposito")) out += ReceiptLine(pn, packs, lineTotal, r2(lineTotal / packs))
+                continue
+            }
             // Quantity row on its own: belongs to the product above (common), or the one below.
             val last = out.lastOrNull()
             if (last != null && pendingQty == null && (last.qty == 1)) out[out.lastIndex] = last.copy(qty = packs, price = lineTotal, unitPrice = r2(lineTotal / packs))
@@ -79,14 +100,15 @@ fun parseReceipt(rows: List<String>): Receipt {
         }
         if (price == null) continue
         var name = PRICE_END.replace(row, "").trim()
-        name = name.replace(Regex("""^\(?[A-Z]\)\s*"""), "").replace(Regex("""\s+[A-Z]$"""), "").trim()
+        name = VAT_MARK.replace(name, "").replace(Regex("""\s+[A-Z]$"""), "").trim()
         if (name.count(Char::isLetter) < 3) continue
         val packs = pendingQty?.first ?: 1
         val lineTotal = price
         pendingQty = null
+        pendingName = null
         out += ReceiptLine(name, packs, lineTotal, r2(lineTotal / packs))
     }
-    return Receipt(store, total, out)
+    return Receipt(store, total, out, subtotal)
 }
 
 /** True when page text looks like an invoice/receipt (a total plus invoice markers), not a shop page full of prices. */
