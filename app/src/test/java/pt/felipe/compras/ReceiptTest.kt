@@ -8,6 +8,7 @@ import pt.felipe.compras.data.nameKey
 import pt.felipe.compras.logic.Match
 import pt.felipe.compras.logic.matchReceipt
 import pt.felipe.compras.logic.parseReceipt
+import pt.felipe.compras.logic.looksLikeReceipt
 
 class ReceiptTest {
     private val continente = """
@@ -74,5 +75,12 @@ class ReceiptTest {
         assertEquals(1, r.lines.size)
         assertEquals(2, r.lines[0].qty)
         assertEquals(1.78, r.lines[0].price, 0.001)
+    }
+
+    @Test fun `a shop page full of prices is not a receipt, an invoice is`() {
+        val shop = listOf("Produtos da semana", "Leite Mimosa 1L", "0,89 €", "Iogurte Grego 4x120g  2,29 €", "Cerveja Super Bock 6x33cl  5,49 €")
+        assertEquals(false, looksLikeReceipt(shop, parseReceipt(shop)))
+        val invoice = listOf("Fatura simplificada FS 123/456", "NIF 502011475", "LEITE MIMOSA MG 1L  0,89", "TOTAL  0,89", "IVA 6%  0,05")
+        assertEquals(true, looksLikeReceipt(invoice, parseReceipt(invoice)))
     }
 }

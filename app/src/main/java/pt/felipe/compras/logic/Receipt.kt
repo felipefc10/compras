@@ -89,6 +89,13 @@ fun parseReceipt(rows: List<String>): Receipt {
     return Receipt(store, total, out)
 }
 
+/** True when page text looks like an invoice/receipt (a total plus invoice markers), not a shop page full of prices. */
+fun looksLikeReceipt(rows: List<String>, r: Receipt): Boolean {
+    if (r.total == null || r.lines.isEmpty() || r.lines.size > 80) return false
+    val k = nameKey(rows.joinToString(" "))
+    return listOf("fatura", "factura", "nif", "atcud", "iva", "talao").count { k.contains(it) } >= 2
+}
+
 /** How a receipt line was matched to an item. */
 enum class Match { LEARNED, GUESS, NONE }
 
