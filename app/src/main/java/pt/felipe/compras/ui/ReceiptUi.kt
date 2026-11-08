@@ -138,13 +138,13 @@ private fun SourceRow(icon: ImageVector, title: String, sub: String, onClick: ()
 class ReceiptInput(val takePhoto: () -> Unit, val pickImage: () -> Unit)
 
 @Composable
-fun rememberReceiptInput(onText: (List<String>) -> Unit, onError: (String) -> Unit): ReceiptInput {
+fun rememberReceiptInput(onText: (List<String>, Uri) -> Unit, onError: (String) -> Unit): ReceiptInput {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val photo = remember { File(ctx.cacheDir, "receipts").apply { mkdirs() }.let { File(it, "talao.jpg") } }
     val photoUri = remember { FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", photo) }
     fun read(uri: Uri) = scope.launch {
-        runCatching { ocrRows(ctx, uri) }.onSuccess { if (it.isEmpty()) onError("Não se leu texto. Tenta uma foto mais nítida e direita.") else onText(it) }
+        runCatching { ocrRows(ctx, uri) }.onSuccess { if (it.isEmpty()) onError("Não se leu texto. Tenta uma foto mais nítida e direita.") else onText(it, uri) }
             .onFailure { onError("Não foi possível ler a imagem.") }
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) read(photoUri) }
@@ -165,7 +165,7 @@ private class Row(val text: String, itemId: String?, qty: Int, val unitPrice: Do
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, markets: List<Market>, onClose: () -> Unit) {
+fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, markets: List<Market>, onClose: (applied: List<AppViewModel.ReceiptApply>) -> Unit) {
     val p = LocalPalette.current
     val rows = remember(receipt) {
         matchReceipt(receipt, items).map { m -> Row(m.line.text, m.item?.id, m.line.qty, m.line.unitPrice, m.line.price, m.how != Match.NONE, m.how) }.toMutableStateList()
@@ -176,7 +176,7 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
     val byId = items.associateBy { it.id }
     fun touch() {}
 
-    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
+    ModalBottomSheet(onDismissRequest = { onClose(emptyList()) }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.94f).navigationBarsPadding()) {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Text("TALÃO", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = p.ink)
@@ -232,8 +232,9 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
                 if (ready.isEmpty()) "Nada para aplicar" else "Aplicar ${ready.size} ${if (ready.size == 1) "linha" else "linhas"}",
                 enabled = ready.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(16.dp),
             ) {
-                vm.applyReceipt(market?.id, ready.map { AppViewModel.ReceiptApply(it.text, it.itemId!!, it.qty, it.unitPrice) })
-                onClose()
+                val applied = ready.map { AppViewModel.ReceiptApply(it.text, it.itemId!!, it.qty, it.unitPrice) }
+                vm.applyReceipt(market?.id, applied)
+                onClose(applied)
             }
         }
     }

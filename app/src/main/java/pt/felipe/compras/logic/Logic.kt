@@ -179,17 +179,6 @@ fun eur(n: Double?): String = if (n == null) "" else String.format(Locale.forLan
 
 /* ---------------- stock at home ---------------- */
 
-val PLACES = listOf("Frigorífico", "Congelador", "Despensa", "Limpeza")
-
-fun placeOf(item: Item): String = item.place.ifBlank {
-    when (item.category) {
-        "Laticínios e ovos", "Talho" -> "Frigorífico"
-        "Congelados" -> "Congelador"
-        "Limpeza", "Higiene", "Casa e bricolage" -> "Limpeza"
-        else -> "Despensa"
-    }
-}
-
 fun stockTarget(item: Item): Int = maxOf(item.buyTo, item.minStock)
 
 fun isLow(item: Item): Boolean = item.stock != null && item.minStock > 0 && item.stock < item.minStock
@@ -220,14 +209,13 @@ fun autoListChanges(items: List<Item>, now: Long): List<Pair<String, Map<String,
 
 data class Shelf(val low: List<Item>, val places: List<Pair<String, List<Item>>>, val tracked: Int)
 
-/** Tracked items for the Casa screen: low ones first, then by place, alphabetically. */
+/** Tracked items for the Casa screen: low ones first, then by the same categories as the list, alphabetically. */
 fun shelves(items: List<Item>): Shelf {
     val byName = Comparator<Item> { a, b -> collator.compare(a.name, b.name) }
     val tracked = items.filter { it.stock != null }.sortedWith(byName)
     val low = tracked.filter(::isLow)
-    val rest = tracked.filterNot(::isLow).groupBy(::placeOf)
-    val order = PLACES + rest.keys.filter { it !in PLACES }.sorted()
-    return Shelf(low, order.filter { it in rest }.map { it to rest.getValue(it) }, tracked.size)
+    val rest = tracked.filterNot(::isLow).groupBy { if (it.category in Seed.CATEGORIES) it.category else "Outros" }
+    return Shelf(low, Seed.CATEGORIES.filter { it in rest }.map { it to rest.getValue(it) }, tracked.size)
 }
 
 /** One line of the "compras terminadas" summary. */
@@ -297,7 +285,7 @@ class PutAway(private val gapMs: Long = 1500) {
     val total get() = known.values.sum() + unknown.values.sum()
 }
 
-/* ---------------- history, suggestions, expiry ---------------- */
+/* ---------------- price history and suggested minimums ---------------- */
 
 private const val DAY = 86_400_000L
 
@@ -322,23 +310,4 @@ fun suggestStock(item: Item, now: Long): Pair<Int, Int>? {
     val min = kotlin.math.ceil(w / 2).toInt().coerceAtLeast(1)
     val to = kotlin.math.ceil(w * 1.5).toInt().coerceAtLeast(min + 1)
     return min to to
-}
-
-/** Whole days until [expiry] (0 = today, negative = past), or null when there's no date. */
-fun daysLeft(expiry: Long, now: Long): Int? {
-    if (expiry <= 0) return null
-    val tz = java.util.TimeZone.getDefault()
-    fun day(t: Long) = Math.floorDiv(t + tz.getOffset(t), DAY)
-    return (day(expiry) - day(now)).toInt()
-}
-
-/** Tracked items with packs at home expiring within [within] days (or already past), soonest first. */
-fun expiring(items: List<Item>, now: Long, within: Int = 3): List<Item> =
-    items.filter { (it.stock ?: 0) > 0 && (daysLeft(it.expiry, now) ?: Int.MAX_VALUE) <= within }.sortedBy { it.expiry }
-
-fun expiryLabel(days: Int): String = when {
-    days < 0 -> "expirou"
-    days == 0 -> "expira hoje"
-    days == 1 -> "expira amanhã"
-    else -> "expira em $days dias"
 }

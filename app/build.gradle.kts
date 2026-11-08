@@ -75,7 +75,6 @@ dependencies {
     implementation("androidx.camera:camera-view:1.4.1")
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
     implementation("com.google.mlkit:text-recognition:16.0.1") // receipt photos, on-device
-    implementation("androidx.work:work-runtime-ktx:2.10.0") // daily expiry check
     implementation("com.google.guava:guava:33.3.1-android")
 
     debugImplementation("androidx.compose.ui:ui-tooling")

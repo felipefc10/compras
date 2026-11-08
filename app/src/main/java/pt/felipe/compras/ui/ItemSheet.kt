@@ -66,8 +66,6 @@ import pt.felipe.compras.data.Seed
 import pt.felipe.compras.data.nameKey
 import pt.felipe.compras.logic.eur
 import pt.felipe.compras.logic.priceAt
-import pt.felipe.compras.logic.PLACES
-import pt.felipe.compras.logic.placeOf
 import pt.felipe.compras.logic.stockTarget
 
 /** Saves [value] shortly after typing stops, and once more when it leaves the screen, so nothing typed is lost. */
@@ -133,6 +131,7 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, onClose: () -
                 OutlinedTextField(note, { note = it }, label = { Text("Nota") }, placeholder = { Text("Ex.: só se estiver em promoção") }, colors = fieldColors(), modifier = Modifier.fillMaxWidth())
 
                 StockSection(vm, item)
+                PriceHistory(item, markets)
 
                 SectionLabel("Onde se compra", Modifier.padding(top = 18.dp, bottom = 2.dp))
                 Text(
@@ -278,7 +277,7 @@ fun ago(t: Long): String {
     }
 }
 
-/** Count at home, the minimum that puts it on the list, how many to top up to, and where it's kept. */
+/** Count at home, the minimum that puts it on the list, and how many to top up to. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StockSection(vm: AppViewModel, item: Item) {
@@ -305,19 +304,7 @@ private fun StockSection(vm: AppViewModel, item: Item) {
     line("Tenho", "embalagens em casa", stock) { vm.setStock(item, it) }
     line("Mínimo", if (item.minStock == 0) "sem mínimo: nunca entra sozinho na lista" else "abaixo disto vai para a lista", item.minStock) { vm.setMin(item, it) }
     if (item.minStock > 0) line("Comprar até", "ao comprar, ficar com ${stockTarget(item)}", stockTarget(item)) { vm.setBuyTo(item, it) }
-    Text("Onde fica", color = p.ink, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp))
-    val here = placeOf(item)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (pl in (PLACES + here).distinct()) {
-            val on = pl == here
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.height(40.dp).clip(RoundedCornerShape(20.dp))
-                    .background(if (on) p.ink else p.surface).border(1.dp, if (on) p.ink else p.line, RoundedCornerShape(20.dp))
-                    .clickable(role = Role.RadioButton) { vm.setPlace(item, pl) }.padding(horizontal = 14.dp),
-            ) { Text(pl, color = if (on) p.bg else p.ink, fontWeight = FontWeight.Medium) }
-        }
-    }
+    StockSuggestion(vm, item)
     TextButton(onClick = { vm.untrack(item) }, modifier = Modifier.padding(top = 4.dp)) { Text("Deixar de controlar", color = p.muted) }
 }
 

@@ -63,8 +63,6 @@ data class Item(
     val minStock: Int = 0,
     /** When buying, top up to this many (0 = up to the minimum). */
     val buyTo: Int = 0,
-    /** Where it's kept: "" = derived from the category. */
-    val place: String = "",
     /** Packs in the cart (0 = the planned quantity). */
     val cartQty: Int = 0,
     /** Put on the list by the stock rule (shows why). */
@@ -77,8 +75,6 @@ data class Item(
     val aliases: List<String> = emptyList(),
     /** Packs bought at the last "Terminar compras" (a receipt read later only adds the difference). */
     val lastBoughtQty: Int = 0,
-    /** Nearest expiry date (epoch ms at local midnight), 0 = none. */
-    val expiry: Long = 0,
     /** When a pack was used up (newest last, capped), for suggested minimums. */
     val used: List<Long> = emptyList(),
     /** Prices seen over time, per market (newest last, capped). */
@@ -131,9 +127,9 @@ fun Item.toMap(): Map<String, Any?> = mapOf(
     "products" to products.mapValues { it.value.toMap() },
     "onList" to onList, "inCart" to inCart, "cartAt" to cartAt, "addedAt" to addedAt,
     "lastBought" to lastBought, "updatedAt" to updatedAt,
-    "stock" to stock, "minStock" to minStock, "buyTo" to buyTo, "place" to place, "cartQty" to cartQty,
+    "stock" to stock, "minStock" to minStock, "buyTo" to buyTo, "cartQty" to cartQty,
     "autoAdded" to autoAdded, "snoozed" to snoozed, "eans" to eans,
-    "aliases" to aliases, "lastBoughtQty" to lastBoughtQty, "expiry" to expiry, "used" to used,
+    "aliases" to aliases, "lastBoughtQty" to lastBoughtQty, "used" to used,
     "history" to history.map { mapOf("m" to it.market, "t" to it.at, "p" to it.price) },
 )
 
@@ -147,10 +143,10 @@ fun itemFrom(id: String, m: Map<String, Any?>): Item = Item(
     onList = m["onList"].bool(), inCart = m["inCart"].bool(), cartAt = m["cartAt"].lng(),
     addedAt = m["addedAt"].lng(), lastBought = m["lastBought"].lng(), updatedAt = m["updatedAt"].lng(),
     stock = (m["stock"] as? Number)?.toInt()?.coerceAtLeast(0), minStock = m["minStock"].lng().toInt(), buyTo = m["buyTo"].lng().toInt(),
-    place = m["place"].str(), cartQty = m["cartQty"].lng().toInt(), autoAdded = m["autoAdded"].bool(), snoozed = m["snoozed"].bool(),
+    cartQty = m["cartQty"].lng().toInt(), autoAdded = m["autoAdded"].bool(), snoozed = m["snoozed"].bool(),
     eans = (m["eans"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
     aliases = (m["aliases"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
-    lastBoughtQty = m["lastBoughtQty"].lng().toInt(), expiry = m["expiry"].lng(),
+    lastBoughtQty = m["lastBoughtQty"].lng().toInt(),
     used = (m["used"] as? List<*>)?.mapNotNull { (it as? Number)?.toLong() } ?: emptyList(),
     history = (m["history"] as? List<*>)?.mapNotNull { h ->
         (h as? Map<*, *>)?.let { x -> val p = x["p"].dbl() ?: return@let null; PricePoint(x["m"].str(), x["t"].lng(), p) }
