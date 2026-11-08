@@ -24,6 +24,8 @@ data class Product(
     val available: Boolean = true,
     /** Pack size in kg/L/un, derived once so €/unit can be recomputed when the price changes. */
     val qty: Double? = null,
+    /** EAN barcode, when known (from the store page or a scan). */
+    val ean: String = "",
 )
 
 enum class Mode { PICK, CHEAPEST }
@@ -71,14 +73,14 @@ private fun Any?.bool(): Boolean = this as? Boolean ?: false
 
 fun Product.toMap(): Map<String, Any?> = mapOf(
     "id" to id, "name" to name, "brand" to brand, "size" to size, "price" to price, "promo" to promo,
-    "unitPrice" to unitPrice, "unit" to unit, "url" to url, "image" to image, "available" to available, "qty" to qty,
+    "unitPrice" to unitPrice, "unit" to unit, "url" to url, "image" to image, "available" to available, "qty" to qty, "ean" to ean,
 )
 
 fun productFrom(m: Map<*, *>): Product = Product(
     id = m["id"].str(), name = m["name"].str(), brand = m["brand"].str(), size = m["size"].str(),
     price = m["price"].dbl(), promo = m["promo"].bool(), unitPrice = m["unitPrice"].dbl(),
     unit = m["unit"] as? String, url = m["url"].str(), image = m["image"].str(),
-    available = (m["available"] as? Boolean) ?: true, qty = m["qty"].dbl(),
+    available = (m["available"] as? Boolean) ?: true, qty = m["qty"].dbl(), ean = m["ean"].str(),
 )
 
 fun MarketEntry.toMap(): Map<String, Any?> = mapOf(

@@ -38,6 +38,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import pt.felipe.compras.logic.cartTotal
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -97,6 +101,13 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var picker by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var pricePrompt by rememberSaveable { mutableStateOf<String?>(null) }
+    var scanning by rememberSaveable { mutableStateOf(false) }
+    var scanned by remember { mutableStateOf<AppViewModel.ScanResult.Unknown?>(null) }
+    val scope = rememberCoroutineScope()
+    // Ticking an item that has no price at this market asks for the price.
+    val tick: (Item) -> Unit = { if (vm.toggleCart(it)) pricePrompt = it.id }
+    val cartTotal = remember(groups, market) { cartTotal(groups.cart, market?.id) }
 
     val signColor by animateColorAsState(market?.let { Color(it.color) } ?: p.ink, label = "sign")
 
@@ -117,11 +128,11 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
                 }
                 for ((cat, list) in groups.sections) {
                     item(key = "cat-$cat") {
-                        Group(cat, list, markets, market?.id, wide, dim = false, done = false, onToggle = vm::toggleCart, onOpen = { editing = it.id })
+                        Group(cat, list, markets, market?.id, wide, dim = false, done = false, onToggle = tick, onOpen = { editing = it.id })
                     }
                 }
                 if (groups.elsewhere.isNotEmpty()) item(span = full, key = "elsewhere") {
-                    Group("Também há aqui, mas preferes outro mercado", groups.elsewhere, markets, market?.id, wide, dim = true, done = false, onToggle = vm::toggleCart, onOpen = { editing = it.id })
+                    Group("Também há aqui, mas preferes outro mercado", groups.elsewhere, markets, market?.id, wide, dim = true, done = false, onToggle = tick, onOpen = { editing = it.id })
                 }
                 if (market != null && groups.hidden > 0) item(span = full, key = "hidden") {
                     Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -147,14 +158,23 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
                 if (groups.cart.isNotEmpty()) item(span = full, key = "cart") {
                     Column(Modifier.padding(top = 14.dp)) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = if (wide) 8.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            SectionLabel("No carrinho · ${groups.cart.size}", Modifier.weight(1f))
+                            Column(Modifier.weight(1f)) {
+                                SectionLabel("No carrinho · ${groups.cart.size}")
+                                if (cartTotal.priced > 0) Text(
+                                    buildAnnotatedString {
+                                        withStyle(SpanStyle(fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = p.ink)) { append(eur(cartTotal.sum)) }
+                                        if (cartTotal.missing > 0) append("  + ${cartTotal.missing} sem preço")
+                                    },
+                                    color = p.muted, fontSize = 13.sp,
+                                )
+                            }
                             PrimaryButton("Terminar compras", small = true) { vm.finishShopping() }
                         }
                         Spacer(Modifier.height(6.dp))
                         Card(wide) {
                             groups.cart.forEachIndexed { i, it ->
                                 if (i > 0) HorizontalDivider(color = p.line)
-                                ItemRow(it, markets, market?.id, done = true, onToggle = { vm.toggleCart(it) }, onOpen = { editing = it.id })
+                                ItemRow(it, markets, market?.id, done = true, onToggle = { tick(it) }, onOpen = { editing = it.id })
                             }
                         }
                     }
@@ -165,7 +185,7 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
         // Keeps scrolled content from showing through the transparent status bar.
         Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(p.bg).align(Alignment.TopCenter))
 
-        AddBar(snap.items, markets, Modifier.align(Alignment.BottomCenter)) { text, existing ->
+        AddBar(snap.items, markets, Modifier.align(Alignment.BottomCenter), onScan = { scanning = true }) { text, existing ->
             vm.add(text, existing)?.let { editing = it }
         }
         ToastHost(vm, Modifier.align(Alignment.BottomCenter))
@@ -186,6 +206,22 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     val focus = LocalFocusManager.current
     LaunchedEffect(picker) { if (picker == null) { delay(250); focus.clearFocus() } }
     if (settings) SettingsSheet(vm, snap, onClose = { settings = false })
+    pricePrompt?.let { id ->
+        val item = snap.items.firstOrNull { it.id == id }
+        if (item == null || market == null) pricePrompt = null
+        else PricePrompt(vm, item, market, onClose = { pricePrompt = null })
+    }
+    if (scanning) BarcodeScanner(onClose = { scanning = false }, onResult = { ean ->
+        scanning = false
+        vm.say("A procurar o código $ean…")
+        scope.launch {
+            when (val r = vm.scan(ean)) {
+                is AppViewModel.ScanResult.Matched -> if (r.needsPrice) pricePrompt = r.item.id
+                is AppViewModel.ScanResult.Unknown -> { vm.dismissToast(); scanned = r }
+            }
+        }
+    })
+    scanned?.let { r -> ScanLinkSheet(vm, r.ean, r.product, snap.items, market, onClose = { scanned = null }) }
 }
 
 @Composable
@@ -325,7 +361,7 @@ fun ItemRow(item: Item, markets: List<Market>, view: String?, done: Boolean, onT
 }
 
 @Composable
-private fun AddBar(items: List<Item>, markets: List<Market>, modifier: Modifier, onAdd: (String, Item?) -> Unit) {
+private fun AddBar(items: List<Item>, markets: List<Market>, modifier: Modifier, onScan: () -> Unit, onAdd: (String, Item?) -> Unit) {
     val p = LocalPalette.current
     var text by rememberSaveable { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
@@ -365,6 +401,11 @@ private fun AddBar(items: List<Item>, markets: List<Market>, modifier: Modifier,
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(52.dp).shadow(6.dp, CircleShape).background(p.surface, CircleShape).border(1.dp, p.line, CircleShape)
+                        .clickable(role = Role.Button, onClick = onScan).semantics { contentDescription = "Ler código de barras" },
+                ) { Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, tint = p.ink) }
                 BasicTextField(
                     value = text, onValueChange = { text = it }, singleLine = true,
                     textStyle = TextStyle(fontFamily = Body, fontSize = 17.sp, color = p.ink),

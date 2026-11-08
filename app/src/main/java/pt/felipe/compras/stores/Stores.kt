@@ -19,9 +19,11 @@ import java.util.concurrent.TimeUnit
 interface StoreApi {
     suspend fun search(store: String, query: String): List<Product>
     suspend fun price(url: String): PriceResult
+    /** Product for a scanned barcode: the store's own listing (with price) when it supports barcode search, else Open Food Facts (name only). */
+    suspend fun byBarcode(store: String?, ean: String): Product? = null
 }
 
-data class PriceResult(val store: String, val price: Double, val available: Boolean)
+data class PriceResult(val store: String, val price: Double, val available: Boolean, val ean: String = "")
 
 class StoreException(message: String) : Exception(message)
 
@@ -47,7 +49,7 @@ class Stores(private val fetch: suspend (String) -> String = ::httpGet) : StoreA
 
         suspend fun httpGet(url: String): String = withContext(Dispatchers.IO) {
             val req = Request.Builder().url(url)
-                .header("User-Agent", UA).header("Accept-Language", "pt-PT,pt;q=0.9").header("Accept", "text/html")
+                .header("User-Agent", if (url.contains("openfoodfacts.org")) "Compras/2.0 (Android shopping list)" else UA).header("Accept-Language", "pt-PT,pt;q=0.9").header("Accept", "text/html")
                 .build()
             client.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) throw StoreException("HTTP ${res.code} from ${URI(url).host}")
@@ -98,9 +100,38 @@ class Stores(private val fetch: suspend (String) -> String = ::httpGet) : StoreA
         if (p == null) p = num(Regex("class=\"value\" content=\"([0-9.]+)\"").find(html)?.groupValues?.get(1))
         if (p == null) throw StoreException("Price not found on page")
         val unavailable = Regex("Indispon[ií]vel</span>\\s*</div>\\s*</div>\\s*<div class=\"pwc-price-wrap").containsMatchIn(html)
-        return PriceResult(store, p, !unavailable)
+        val ean = Regex("\"gtin(?:13|8|12)?\"\\s*:\\s*\"(\\d{8,14})\"").find(html)?.groupValues?.get(1) ?: ""
+        return PriceResult(store, p, !unavailable, ean)
     }
+
+    override suspend fun byBarcode(store: String?, ean: String): Product? {
+        val code = ean.filter { it.isDigit() }
+        if (code.length < 8) return null
+        // Continente and Auchan search by barcode and return exactly that product, with today's price.
+        if (store in BARCODE_SEARCH) {
+            runCatching { search(store!!, code).firstOrNull() }.getOrNull()?.let { return it.copy(ean = code) }
+        }
+        return openFoodFacts(code)
+    }
+
+    /** Open Food Facts: free public product database (name, brand, size, photo), no prices. */
+    suspend fun openFoodFacts(ean: String): Product? = runCatching {
+        val body = fetch("https://world.openfoodfacts.org/api/v2/product/$ean.json?fields=product_name,product_name_pt,brands,quantity,image_front_small_url")
+        val root = Json.parseToJsonElement(body) as JsonObject
+        if (root["status"].prim() != "1") return null
+        val p = root["product"] as? JsonObject ?: return null
+        val name = (p["product_name_pt"].prim()?.ifBlank { null } ?: p["product_name"].prim()).orEmpty().trim()
+        val brand = p["brands"].prim().orEmpty().split(",").first().trim()
+        if (name.isEmpty()) return null
+        Product(
+            id = ean, name = if (brand.isNotEmpty() && !name.contains(brand, true)) "$name $brand" else name, brand = brand,
+            size = p["quantity"].prim().orEmpty(), image = p["image_front_small_url"].prim().orEmpty(), ean = ean,
+        )
+    }.getOrNull()
 }
+
+/** Stores whose search box finds a product by its barcode (Pingo Doce's doesn't). */
+val BARCODE_SEARCH = setOf("continente", "auchan")
 
 /* ---------------- parsing helpers ---------------- */
 
