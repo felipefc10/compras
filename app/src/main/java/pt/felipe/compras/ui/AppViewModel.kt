@@ -108,7 +108,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun patch(itemId: String, fields: Map<String, Any?>) = repo.patch(id, itemId, fields)
 
-    fun toggleCart(item: Item) = patch(item.id, mapOf("inCart" to !item.inCart, "cartAt" to System.currentTimeMillis()))
+    /** Ticks/unticks. Returns true when the item just went into the cart without a price at the current market. */
+    fun toggleCart(item: Item): Boolean {
+        patch(item.id, mapOf("inCart" to !item.inCart, "cartAt" to System.currentTimeMillis()))
+        val market = _view.value ?: return false
+        return !item.inCart && pt.felipe.compras.logic.priceAt(item, market) == null
+    }
 
     fun finishShopping() {
         val cart = items().filter { it.onList && it.inCart }
@@ -170,14 +175,76 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val cur = item.products[market.id]
         val entry = if (mode == Mode.CHEAPEST)
             MarketEntry(Mode.CHEAPEST, term = term.trim(), filter = filter.trim(), best = best, manual = cur?.manual, checkedAt = System.currentTimeMillis())
-        else
-            MarketEntry(Mode.PICK, picks = picks.map { it.copy(qty = packQty(it)) }, manual = cur?.manual, checkedAt = System.currentTimeMillis())
+        else // checkedAt = 0: refresh right away, which also records each product's barcode
+            MarketEntry(Mode.PICK, picks = picks.map { it.copy(qty = packQty(it)) }, manual = cur?.manual, checkedAt = 0)
         val products = item.products + (market.id to entry)
         val markets = if (market.id in item.markets) item.markets else item.markets + market.id
         patch(item.id, mapOf("products" to products.mapValues { it.value.toMap() }, "markets" to markets))
     }
 
     fun saveMarkets(markets: List<Market>) = repo.saveMarkets(id, markets)
+
+    /* ---------- prices typed in the store, barcodes ---------- */
+
+    /** Saves a price typed at [marketId]; with a scanned [product] it is stored as that exact product. */
+    fun savePriceAt(itemId: String, marketId: String, price: Double, product: Product? = null) {
+        val item = item(itemId) ?: return
+        val cur = item.products[marketId] ?: MarketEntry()
+        val entry = if (product == null) cur.copy(manual = price)
+        else {
+            val p = product.copy(price = product.price ?: price, available = true)
+            cur.copy(mode = Mode.PICK, picks = cur.picks.filter { it.id != p.id && (p.ean.isBlank() || it.ean != p.ean) } + p, checkedAt = System.currentTimeMillis())
+        }
+        setEntry(item, marketId, entry)
+    }
+
+    sealed interface ScanResult {
+        /** Barcode already linked to an item: it was put in the cart. */
+        data class Matched(val item: Item, val needsPrice: Boolean) : ScanResult
+        /** Unknown barcode: [product] is what the store or Open Food Facts said it is (null if nobody knows it). */
+        data class Unknown(val ean: String, val product: Product?) : ScanResult
+    }
+
+    suspend fun scan(ean: String): ScanResult {
+        val market = _view.value
+        pt.felipe.compras.logic.findByEan(items(), ean, market)?.let { (item, _) ->
+            patch(item.id, mapOf("onList" to true, "inCart" to true, "cartAt" to System.currentTimeMillis()))
+            val needs = market != null && pt.felipe.compras.logic.priceAt(item, market) == null
+            say("${item.name} no carrinho")
+            return ScanResult.Matched(item, needs)
+        }
+        return ScanResult.Unknown(ean, runCatching { stores.byBarcode(market, ean) }.getOrNull())
+    }
+
+    /** Links a scanned product to an existing item at the current market and puts the item in the cart. */
+    fun linkScan(itemId: String, product: Product, price: Double?) {
+        val market = _view.value
+        val item = item(itemId) ?: return
+        if (market != null) {
+            val p = product.copy(qty = packQty(product))
+            if (p.price != null || price != null) savePriceAt(itemId, market, price ?: p.price!!, p)
+            else {
+                val cur = item.products[market] ?: MarketEntry()
+                setEntry(item, market, cur.copy(mode = Mode.PICK, picks = cur.picks + p))
+            }
+        }
+        patch(itemId, mapOf("onList" to true, "inCart" to true, "cartAt" to System.currentTimeMillis()))
+        say("${item.name} no carrinho")
+    }
+
+    /** Creates a new item from a scanned product (already in the cart). */
+    fun addScanned(name: String, product: Product, price: Double?) {
+        val market = _view.value
+        val newId = "i-${System.currentTimeMillis().toString(36)}-${(1000..9999).random()}"
+        val p = product.copy(price = product.price ?: price, qty = packQty(product))
+        val products = if (market != null && (p.price != null || p.url.isNotBlank()))
+            mapOf(market to MarketEntry(Mode.PICK, picks = listOf(p), checkedAt = System.currentTimeMillis())) else emptyMap()
+        repo.save(id, Item(
+            id = newId, name = name.trim().replaceFirstChar { it.uppercase() }, nameKey = nameKey(name), products = products,
+            onList = true, inCart = true, cartAt = System.currentTimeMillis(), addedAt = System.currentTimeMillis(),
+        ))
+        say("${name.trim()} no carrinho")
+    }
 
     /* ---------- background price refresh (items on the list, at most once per ~day) ---------- */
 

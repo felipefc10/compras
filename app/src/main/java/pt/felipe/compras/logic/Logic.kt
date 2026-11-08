@@ -86,11 +86,12 @@ suspend fun refreshEntry(entry: MarketEntry, marketId: String, api: StoreApi, no
         return entry.copy(best = best, checkedAt = now)
     }
     val picks = entry.picks.map { p ->
+        if (p.url.isBlank()) return@map p // scanned in a store without online prices: price was typed in
         runCatching {
             val r = api.price(p.url)
             val qty = packQty(p)
             p.copy(
-                qty = qty, price = r.price, available = r.available,
+                qty = qty, price = r.price, available = r.available, ean = p.ean.ifBlank { r.ean },
                 unitPrice = if (qty != null && qty > 0) round(r.price / qty * 100) / 100 else p.unitPrice,
                 promo = if (p.price != null && r.price < p.price) true else p.promo && p.price != null && r.price <= p.price,
             )
@@ -150,6 +151,27 @@ fun listTotal(sections: List<Pair<String, List<Item>>>, marketId: String?): Tota
         priced++
     }
     return Total(round(sum * 100) / 100, priced)
+}
+
+/** The item (and market) a scanned barcode belongs to, if it was linked before. Prefers the current market. */
+fun findByEan(items: List<Item>, ean: String, marketId: String?): Pair<Item, String>? {
+    if (ean.isBlank()) return null
+    val hits = items.flatMap { it.products.mapNotNull { (m, e) -> if (e.picks.any { p -> p.ean == ean } || e.best?.ean == ean) it to m else null } }
+    return hits.firstOrNull { it.second == marketId } ?: hits.firstOrNull()
+}
+
+data class CartTotal(val sum: Double, val priced: Int, val missing: Int)
+
+/** Total of what's in the cart, at the current market (or each item's shown price in "Todos"), times quantity. */
+fun cartTotal(cart: List<Item>, marketId: String?): CartTotal {
+    var sum = 0.0
+    var priced = 0
+    for (it in cart) {
+        val p = displayPrice(it, marketId) ?: continue
+        sum += p.price * qtyNumber(it.qty)
+        priced++
+    }
+    return CartTotal(round(sum * 100) / 100, priced, cart.size - priced)
 }
 
 fun eur(n: Double?): String = if (n == null) "" else String.format(Locale.forLanguageTag("pt-PT"), "%.2f €", n)
