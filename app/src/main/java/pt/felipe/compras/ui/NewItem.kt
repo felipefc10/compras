@@ -132,6 +132,24 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
                     keyboardActions = KeyboardActions(onSearch = { }),
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                 )
+                // "Emmental Président" when you already have "Queijo emmental": offer to make it another brand of that.
+                val same = remember(name, items) {
+                    items.firstOrNull { it.nameKey == pt.felipe.compras.data.nameKey(name) }
+                        ?: pt.felipe.compras.logic.likelySameItem(items, name)
+                }
+                if (same != null) Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp)).background(p.ok.copy(alpha = 0.12f))
+                        .clickable(role = Role.Button, enabled = same.nameKey != pt.felipe.compras.data.nameKey(name)) { name = same.name; category = same.category }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val exact = same.nameKey == pt.felipe.compras.data.nameKey(name)
+                    Text(
+                        if (exact) "Já tens ${same.name}: o produto que escolheres junta-se a ele (mesmo stock)."
+                        else "Já tens ${same.name}. É outra marca? Toca para juntar (mesmo stock).",
+                        color = p.ink, fontSize = 14.sp, modifier = Modifier.weight(1f),
+                    )
+                }
                 Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Categoria: ", color = p.muted, fontSize = 14.sp)
                     CategoryMenu(category) { category = it }

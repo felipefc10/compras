@@ -58,6 +58,43 @@ import java.time.LocalDate
 
 private const val MOVEMENTS = "https://cartaocontinente.pt/AMinhaConta.aspx?MyAccounMenuId=2&MyAccounMenu_SubMenuId=0"
 private const val LOGIN = "https://cartaocontinente.pt/IniciarSessao.aspx"
+private const val WIDE_JS = """
+(function(){
+  // The site reads the screen size (P_Resolution) to decide phone/tablet/desktop: report a desktop screen.
+  try { for (const [k,v] of [['width',1920],['height',1080],['availWidth',1920],['availHeight',1040]])
+    Object.defineProperty(screen, k, {get:()=>v, configurable:true}); } catch(e) {}
+  document.cookie='P_Resolution=1920x1080;path=/';
+  document.cookie='DEVICE_TYPE=desktop;path=/';
+  const fix=()=>document.querySelectorAll('meta[name=viewport]').forEach(m=>{ if(m.content.indexOf('width=1600')<0) m.content='width=1600'; });
+  new MutationObserver(fix).observe(document.documentElement,{childList:true,subtree:true});
+  fix();
+})();
+"""
+/**
+ * Opens the site's sign-in (a login.continente.pt frame the page shows in a pop-up) and makes that frame fill the
+ * screen at phone size. The site's own script fails to size the frame here, leaving it 0 px tall.
+ */
+private const val OPEN_LOGIN_JS = """
+(async function(){
+  const find=()=>document.querySelector('iframe[src*="login.continente.pt"]');
+  if (window.__comprasLogin) return; window.__comprasLogin=true;
+  // The page opens the sign-in by itself shortly after loading; clicking too would close it again.
+  for (let k=0;k<48 && !find();k++) await new Promise(r=>setTimeout(r,250));
+  if (!find()) {
+    [...document.querySelectorAll('a')].find(a=>/INICIAR SESS/i.test(a.textContent))?.click();
+    for (let k=0;k<40 && !find();k++) await new Promise(r=>setTimeout(r,250));
+  }
+  const f=find(); if(!f) return;
+  const fit=()=>{
+    const z=innerWidth/420; // lay the form out 420 px wide (a phone), then scale it to the screen
+    Object.assign(f.style,{position:'fixed',left:'0',top:'0',width:'420px',height:(innerHeight/z)+'px',transform:'scale('+z+')',
+      transformOrigin:'0 0',zIndex:'2147483647',background:'#fff',border:'0',display:'block',visibility:'visible',opacity:'1'});
+    document.documentElement.style.overflow='hidden';
+  };
+  fit(); addEventListener('resize',fit); setInterval(fit,1000);
+})();
+"""
+private const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 
 /** Reads the purchase list in "Movimentos" (date, value, whether a digital receipt exists). */
 private val LIST_JS = """
@@ -151,10 +188,26 @@ fun ContinenteFetch(amount: Double?, onPdf: (ByteArray, Movement) -> Unit, onClo
             Box(Modifier.weight(1f)) {
                 AndroidView(
                     factory = { c ->
+                        if (pt.felipe.compras.BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
                         WebView(c).apply {
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            // On phones the site swaps the account pages for an "install our app" page: ask for the desktop site.
+                            settings.userAgentString = DESKTOP_UA
+                            settings.useWideViewPort = true
+                            settings.loadWithOverviewMode = true
+                            settings.builtInZoomControls = true
+                            settings.displayZoomControls = false
+                            // The site measures the window and calls narrow screens "tablet", then hides sign-in and
+                            // pushes its app. Lay pages out 1600 px wide (zoomed to fit) before the site's scripts run.
+                            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(this, WIDE_JS, setOf("https://cartaocontinente.pt"))
+                            }
+                            CookieManager.getInstance().setCookie("https://cartaocontinente.pt", "DEVICE_TYPE=desktop; path=/")
+                            CookieManager.getInstance().setCookie("https://cartaocontinente.pt", "P_Resolution=1920x1080; path=/")
                             CookieManager.getInstance().setAcceptCookie(true)
+                            // The sign-in form is a login.continente.pt frame inside the page: it needs its own cookies.
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                             addJavascriptInterface(object {
                                 @JavascriptInterface fun rows(json: String) = main.post {
                                     val list = runCatching {
@@ -201,6 +254,7 @@ fun ContinenteFetch(amount: Double?, onPdf: (ByteArray, Movement) -> Unit, onClo
                                         }
                                         url.contains("IniciarSessao", true) -> {
                                             if (step !is Step.Login) step = Step.Login
+                                            view.evaluateJavascript(OPEN_LOGIN_JS, null)
                                             view.evaluateJavascript(LOGGED_IN_JS, null)
                                         }
                                         // Any other page while signing in (the site moves around): watch for "Olá, …".

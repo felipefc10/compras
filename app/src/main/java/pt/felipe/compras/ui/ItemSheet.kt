@@ -52,6 +52,9 @@ import androidx.compose.foundation.focusable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -101,7 +104,12 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, onClose: () -
     var qty by remember(item.id) { mutableStateOf(item.qty) }
     var note by remember(item.id) { mutableStateOf(item.note) }
     var removed by remember { mutableStateOf(false) }
+    var merging by remember { mutableStateOf(false) }
     val current by rememberUpdatedState(item)
+    if (merging) MergeDialog(item, vm.snap.collectAsState().value?.items.orEmpty(), onDismiss = { merging = false }) { other ->
+        merging = false
+        vm.merge(item, other)
+    }
     // Open on the details, not the keyboard (focus would otherwise follow from the field that opened the sheet).
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focusMgr = androidx.compose.ui.platform.LocalFocusManager.current
@@ -142,6 +150,13 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, onClose: () -
                     color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 10.dp),
                 )
                 for (m in markets) MarketRow(vm, item, m, onPick)
+
+                SectionLabel("É a mesma coisa que outro item?", Modifier.padding(top = 18.dp, bottom = 2.dp))
+                Text(
+                    "Junta-os num só: as quantidades em casa somam e todas as marcas, códigos e talões passam a contar aqui.",
+                    color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp),
+                )
+                GhostButton("Juntar com outro item", Modifier.fillMaxWidth()) { merging = true }
             }
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (item.onList) GhostButton("Tirar da lista", Modifier.weight(1f)) { vm.removeFromList(item); onClose() }
@@ -300,7 +315,15 @@ private fun StockSection(vm: AppViewModel, item: Item) {
             Stepper(n, onChange, label)
         }
     }
-    line("Tenho", "embalagens em casa", stock) { vm.setStock(item, it) }
+    // Every brand chosen for this item, in any market, counts in this one number.
+    val brands = item.products.values.flatMap { e -> e.picks.map { it.brand.ifBlank { it.name.split(" ").take(3).joinToString(" ") } } }
+        .filter { it.isNotBlank() }.distinct()
+    val countedBy = listOfNotNull(
+        brands.takeIf { it.isNotEmpty() }?.joinToString(", "),
+        "${item.eans.size} código${if (item.eans.size == 1) "" else "s"} lido${if (item.eans.size == 1) "" else "s"} em casa".takeIf { item.eans.isNotEmpty() },
+    )
+    line("Tenho", if (countedBy.isEmpty()) "embalagens em casa" else "embalagens em casa, de qualquer marca", stock) { vm.setStock(item, it) }
+    if (countedBy.isNotEmpty()) Text("Conta: " + countedBy.joinToString(" · "), color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 4.dp))
     line("Mínimo", if (item.minStock == 0) "sem mínimo: nunca entra sozinho na lista" else "abaixo disto vai para a lista e compras ${item.minStock}", item.minStock) { vm.setMin(item, it) }
     StockSuggestion(vm, item)
     TextButton(onClick = { vm.untrack(item) }, modifier = Modifier.padding(top = 4.dp)) { Text("Deixar de controlar", color = p.muted) }
@@ -320,4 +343,38 @@ fun CategoryMenu(value: String, onChange: (String) -> Unit) {
             for (c in Seed.CATEGORIES) DropdownMenuItem(text = { Text(c) }, onClick = { open = false; onChange(c) })
         }
     }
+}
+
+/** Pick the item that is the same thing as [item]; the likeliest ones come first. */
+@Composable
+private fun MergeDialog(item: Item, items: List<Item>, onDismiss: () -> Unit, onPick: (Item) -> Unit) {
+    val p = LocalPalette.current
+    var q by remember { mutableStateOf("") }
+    val list = remember(q, items) {
+        val others = items.filter { it.id != item.id }
+        val k = nameKey(q)
+        if (k.isNotEmpty()) others.filter { k.split(" ").all { w -> it.nameKey.contains(w) } }.take(8)
+        else others.map { it to maxOf(pt.felipe.compras.logic.sameThingScore(it, item.name), pt.felipe.compras.logic.sameThingScore(item, it.name)) }
+            .filter { it.second > 0 }.sortedByDescending { it.second }.map { it.first }.take(8)
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Juntar ${item.name} com…") },
+        text = {
+            Column {
+                OutlinedTextField(q, { q = it }, singleLine = true, placeholder = { Text("Procurar item") }, colors = fieldColors(), modifier = Modifier.fillMaxWidth())
+                if (list.isEmpty()) Text(if (q.isBlank()) "Nenhum item parecido. Procura pelo nome." else "Nenhum item com esse nome.", color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
+                for (o in list) Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { onPick(o) }
+                        .semantics { contentDescription = "Juntar com ${o.name}" },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(o.name, color = p.ink, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    Text(o.stock?.let { "em casa: $it" } ?: if (o.onList) "na lista" else "", color = p.muted, fontSize = 13.sp)
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
 }

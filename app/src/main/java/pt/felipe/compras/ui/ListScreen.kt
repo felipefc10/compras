@@ -45,6 +45,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ShoppingCart
+import androidx.compose.material.icons.rounded.VerticalSplit
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.runtime.rememberCoroutineScope
@@ -147,23 +152,25 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
             // Inner screen: Lista / Lista + Casa / Casa. Cover screen: Lista / Casa.
             val wide = maxWidth >= 600.dp
             val view = if (!wide && tab == AppViewModel.TAB_BOTH) AppViewModel.TAB_LIST else tab
-            Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f)) {
-                    when (view) {
-                        AppViewModel.TAB_BOTH -> Row(Modifier.fillMaxSize()) {
-                            ListPane(vm, snap, market, Modifier.weight(1f), false, tick, onOpen = open, onSettings = { settings = true }, onScan = { scanning = true }, onNew = onNew)
-                            Box(Modifier.fillMaxHeight().width(1.dp).background(p.line))
-                            CasaPane(vm, snap, Modifier.weight(1f), false, onOpen = open, onNew = onNew, onScan = { homeScanning = true }, onPutAway = { putAway = true }, onReceipt = { receiptSource = true })
+            // No bottom bar: each screen's header has a ☰ menu to switch (Lista / Lado a lado / Casa) and open settings.
+            val menu: @Composable () -> Unit = { ScreenMenu(view, wide, lowCount, onTab = { vm.setTab(it) }, onSettings = { settings = true }) }
+            androidx.compose.runtime.CompositionLocalProvider(LocalScreenMenu provides menu) {
+                when (view) {
+                    AppViewModel.TAB_BOTH -> Row(Modifier.fillMaxSize()) {
+                        ListPane(vm, snap, market, Modifier.weight(1f), true, tick, onOpen = open, onSettings = { settings = true }, onScan = { scanning = true }, onNew = onNew)
+                        Box(Modifier.fillMaxHeight().width(1.dp).background(p.line))
+                        // One menu is enough when both are on screen.
+                        androidx.compose.runtime.CompositionLocalProvider(LocalScreenMenu provides {}) {
+                            CasaPane(vm, snap, Modifier.weight(1f), true, onOpen = open, onNew = onNew, onScan = { homeScanning = true }, onPutAway = { putAway = true }, onReceipt = { receiptSource = true })
                         }
-                        AppViewModel.TAB_CASA -> CasaPane(vm, snap, Modifier.fillMaxSize(), false, onOpen = open, onNew = onNew, onScan = { homeScanning = true }, onPutAway = { putAway = true }, onReceipt = { receiptSource = true })
-                        else -> ListPane(vm, snap, market, Modifier.fillMaxSize(), false, tick, onOpen = open, onSettings = { settings = true }, onScan = { scanning = true }, onNew = onNew)
                     }
+                    AppViewModel.TAB_CASA -> CasaPane(vm, snap, Modifier.fillMaxSize(), true, onOpen = open, onNew = onNew, onScan = { homeScanning = true }, onPutAway = { putAway = true }, onReceipt = { receiptSource = true })
+                    else -> ListPane(vm, snap, market, Modifier.fillMaxSize(), true, tick, onOpen = open, onSettings = { settings = true }, onScan = { scanning = true }, onNew = onNew)
                 }
-                if (!ime) TabBar(view, wide, lowCount) { vm.setTab(it) }
             }
             // Keeps scrolled content from showing through the transparent status bar.
             Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(p.bg).align(Alignment.TopCenter))
-            ToastHost(vm, Modifier.align(Alignment.BottomCenter), extra = if (ime) 0.dp else 60.dp)
+            ToastHost(vm, Modifier.align(Alignment.BottomCenter), extra = 0.dp)
         }
     }
 
@@ -341,32 +348,50 @@ private fun ListPane(
     }
 }
 
-/** Lista / Casa; the inner screen adds "Lista + Casa" side by side. */
+/** The ☰ button each screen's header shows: switch screens (and open settings) without a permanent bar. */
+val LocalScreenMenu = androidx.compose.runtime.staticCompositionLocalOf<@Composable () -> Unit> { {} }
+
+/**
+ * Lista / Lado a lado (inner screen only) / Casa, plus Definições, in one menu. A dot on the button means
+ * something at home is running low while you're not looking at Casa.
+ */
 @Composable
-private fun TabBar(tab: Int, wide: Boolean, low: Int, onTab: (Int) -> Unit) {
+fun ScreenMenu(tab: Int, wide: Boolean, low: Int, onTab: (Int) -> Unit, onSettings: () -> Unit) {
     val p = LocalPalette.current
-    Column(Modifier.fillMaxWidth().background(p.surface)) {
-        HorizontalDivider(color = p.line)
-        Row(Modifier.fillMaxWidth().navigationBarsPadding().height(60.dp)) {
-            val tabs = if (wide) listOf(AppViewModel.TAB_LIST to "Lista", AppViewModel.TAB_BOTH to "Lista + Casa", AppViewModel.TAB_CASA to "Casa")
-            else listOf(AppViewModel.TAB_LIST to "Lista", AppViewModel.TAB_CASA to "Casa")
-            for ((i, label) in tabs) {
-                val on = tab == i
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.weight(1f).fillMaxHeight().clickable(role = Role.Tab) { onTab(i) }
-                        .semantics { contentDescription = label + if (i != AppViewModel.TAB_LIST && low > 0) ", $low a acabar" else "" },
-                ) {
-                    if (on) Box(Modifier.align(Alignment.TopCenter).width(48.dp).height(3.dp).background(p.ink, RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp)))
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(label.uppercase(), fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = if (on) p.ink else p.muted)
-                        if (i != AppViewModel.TAB_LIST && low > 0) Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.size(20.dp).background(p.warn, CircleShape),
-                        ) { Text("$low", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                    }
-                }
+    var open by remember { mutableStateOf(false) }
+    val dot = low > 0 && tab != AppViewModel.TAB_CASA
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "Menu" + if (dot) ", $low a acabar em casa" else "" }) {
+            Box {
+                Icon(Icons.Rounded.Menu, null, tint = p.ink)
+                if (dot) Box(Modifier.align(Alignment.TopEnd).size(9.dp).background(p.warn, CircleShape).border(1.5.dp, p.bg, CircleShape))
             }
+        }
+        androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }, containerColor = p.surface) {
+            @Composable
+            fun entry(id: Int, label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, extra: String? = null) {
+                val on = tab == id
+                androidx.compose.material3.DropdownMenuItem(
+                    text = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, color = p.ink, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal)
+                            if (extra != null) Text("  $extra", color = p.warn, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    leadingIcon = { Icon(icon, null, tint = if (on) p.ink else p.muted) },
+                    trailingIcon = { if (on) Icon(Icons.Rounded.Check, null, tint = p.ok) },
+                    onClick = { open = false; onTab(id) },
+                )
+            }
+            entry(AppViewModel.TAB_LIST, "Lista", Icons.Rounded.ShoppingCart)
+            if (wide) entry(AppViewModel.TAB_BOTH, "Lado a lado", Icons.Rounded.VerticalSplit)
+            entry(AppViewModel.TAB_CASA, "Casa", Icons.Rounded.Home, extra = if (low > 0) "$low a acabar" else null)
+            HorizontalDivider(color = p.line)
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text("Definições", color = p.ink) },
+                leadingIcon = { Icon(Icons.Rounded.Settings, null, tint = p.muted) },
+                onClick = { open = false; onSettings() },
+            )
         }
     }
 }
@@ -377,7 +402,7 @@ private fun Header(markets: List<Market>, market: Market?, onPick: (String?) -> 
     Column(Modifier.statusBarsPadding().padding(top = 6.dp, bottom = 6.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Onde estás?", color = p.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, contentDescription = "Definições", tint = p.muted) }
+            LocalScreenMenu.current()
         }
         Row(
             Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
