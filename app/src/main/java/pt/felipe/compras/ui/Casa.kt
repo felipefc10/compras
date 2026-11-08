@@ -39,6 +39,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,11 +83,18 @@ fun CasaPane(
 ) {
     val p = LocalPalette.current
     val shelf = remember(snap.items) { shelves(snap.items) }
+    val apart by vm.notSamePairs.collectAsState()
+    val lookAlike = remember(snap.items, apart) {
+        pt.felipe.compras.logic.lookAlikes(snap.items).firstOrNull { (a, b) -> setOf(a.id, b.id).sorted().joinToString("|") !in apart }
+    }
     Box(modifier.fillMaxHeight().background(p.bg)) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 120.dp)) {
             item(key = "head") {
                 Column(Modifier.statusBarsPadding().padding(horizontal = 16.dp).padding(top = 14.dp, bottom = 6.dp)) {
-                    Text("O que há em casa", color = p.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp, bottom = 14.dp))
+                    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("O que há em casa", color = p.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) { LocalScreenMenu.current() }
+                    }
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.surface)) {
                         Box(Modifier.fillMaxWidth().height(6.dp).background(if (shelf.low.isEmpty()) p.ok else p.warn))
                         Column(Modifier.padding(16.dp)) {
@@ -115,6 +123,25 @@ fun CasaPane(
                             "Quando ficar abaixo do mínimo, vai para a lista sozinho. Ao terminar compras, o que compraste entra aqui.",
                         color = p.muted, modifier = Modifier.padding(top = 6.dp),
                     )
+                }
+            }
+            // Two names for one thing (two brands added separately): offer to count them as one.
+            lookAlike?.let { (keep, other) ->
+                item(key = "same-${keep.id}-${other.id}") {
+                    Column(
+                        Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .background(p.surface).border(1.5.dp, p.tag, RoundedCornerShape(14.dp)).padding(14.dp),
+                    ) {
+                        Text("${other.name} e ${keep.name} são a mesma coisa?", color = p.ink, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Juntos contam como um só: ${(keep.stock ?: 0) + (other.stock ?: 0)} em casa, com as marcas de ambos.",
+                            color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PrimaryButton("Juntar em ${keep.name}", small = true) { vm.merge(keep, other) }
+                            GhostButton("São diferentes", Modifier.width(150.dp)) { vm.notSame(keep, other) }
+                        }
+                    }
                 }
             }
             if (shelf.low.isNotEmpty()) item(key = "low") {

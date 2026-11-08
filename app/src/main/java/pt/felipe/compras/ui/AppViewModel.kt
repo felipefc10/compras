@@ -359,6 +359,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Choice.Cheapest -> MarketEntry(Mode.CHEAPEST, term = name.trim(), best = pt.felipe.compras.logic.cheapestOf(results, ""), checkedAt = now)
             Choice.NameOnly -> null
         }
+        // Same name as an item you have: it's another brand of it, not a second item.
+        items().firstOrNull { it.nameKey == nameKey(name.trim()) }?.let { return addToExisting(it, entry, at, onList, stock, min) }
         val newId = "i-${now.toString(36)}-${(1000..9999).random()}"
         val clean = name.trim().replace(Regex("\\s+"), " ").replaceFirstChar { it.uppercase() }
         val item = Item(
@@ -370,6 +372,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         repo.save(id, item)
         say(if (onList) "${item.name} adicionado" else "${item.name}: a controlar em casa")
         return newId
+    }
+
+    /**
+     * Two items that are the same thing (another brand, another market, another name): [other] goes into [keep].
+     * Counts add up; brands, barcodes and receipt names all stay. Undo restores both.
+     */
+    fun merge(keep: Item, other: Item) {
+        if (keep.id == other.id) return
+        val list = _listId.value ?: return
+        viewModelScope.launch {
+            val before = repo.merge(list, keep, other, { a, b -> pt.felipe.compras.logic.mergeFields(a, b) })
+            val total = if (before.stock == null && other.stock == null) null else (before.stock ?: 0) + (other.stock ?: 0)
+            // Undo puts back both items as they were just before the merge.
+            say("${other.name} juntado a ${keep.name}" + (total?.let { " · $it em casa" } ?: "")) {
+                repo.save(list, before); repo.save(list, other)
+            }
+        }
+    }
+
+    private val _notSame = MutableStateFlow(prefs.getStringSet("notSame", emptySet())!!.toSet())
+    /** Pairs of items (sorted ids joined by "|") you said are different, so Casa stops asking. Kept on this phone. */
+    val notSamePairs: StateFlow<Set<String>> = _notSame.asStateFlow()
+    fun notSame(a: Item, b: Item) {
+        _notSame.value = _notSame.value + setOf(a.id, b.id).sorted().joinToString("|")
+        prefs.edit().putStringSet("notSame", _notSame.value).apply()
+    }
+
+    /** Adds the product chosen for a new item to an existing item of the same name (one item, many brands). */
+    private fun addToExisting(found: Item, entry: MarketEntry?, at: Market?, onList: Boolean, stock: Int?, min: Int): String {
+        val fields = mutableMapOf<String, Any?>()
+        if (entry != null && at != null) {
+            val cur = found.products[at.id]
+            val merged = if (cur == null || cur.mode == Mode.CHEAPEST || entry.mode == Mode.CHEAPEST) entry
+                else cur.copy(picks = (cur.picks + entry.picks).distinctBy { it.id })
+            fields["products"] = (found.products + (at.id to merged)).mapValues { it.value.toMap() }
+            fields["markets"] = (found.markets + at.id).distinct()
+        }
+        if (onList && !found.onList) fields += mapOf("onList" to true, "inCart" to false, "addedAt" to System.currentTimeMillis())
+        // Increment, so a count the other phone changed meanwhile isn't overwritten.
+        if (stock != null) { fields["stock"] = FieldValue.increment(stock.toLong()); if (min > found.minStock) fields["minStock"] = min }
+        if (fields.isNotEmpty()) patch(found.id, fields)
+        say("${found.name}: já existia" + if (entry != null && at != null) " · marca juntada (${at.name})" else "")
+        return found.id
     }
 
     fun forget(item: Item) {

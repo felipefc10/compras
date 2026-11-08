@@ -94,6 +94,32 @@ class ListRepo(private val db: FirebaseFirestore = FirebaseFirestore.getInstance
         batch.commit()
     }
 
+    /**
+     * Joins item [otherId] into [keepId] as one atomic step against the latest server copy, so a count the other
+     * phone just changed is added, not overwritten. Offline (no transaction possible) it falls back to [keep]/[other]
+     * as this phone last saw them, applied as one batch. Returns the merged item.
+     */
+    suspend fun merge(listId: String, keep: Item, other: Item, fields: (Item, Item) -> Map<String, Any?>): Item {
+        val k = items(listId).document(keep.id)
+        val o = items(listId).document(other.id)
+        val fresh = runCatching {
+            db.runTransaction { t ->
+                val ks = t.get(k); val os = t.get(o)
+                val a = if (ks.exists()) itemFrom(ks.id, ks.data ?: emptyMap()) else keep
+                val b = if (os.exists()) itemFrom(os.id, os.data ?: emptyMap()) else null
+                if (b == null) return@runTransaction a // already merged elsewhere
+                val f = fields(a, b) + ("updatedAt" to System.currentTimeMillis())
+                t.set(k, f, SetOptions.mergeFields(f.keys.toList()))
+                t.delete(o)
+                a
+            }.await()
+        }.getOrNull()
+        if (fresh != null) return fresh
+        val f = fields(keep, other) + ("updatedAt" to System.currentTimeMillis())
+        db.batch().set(k, f, SetOptions.mergeFields(f.keys.toList())).delete(o).commit()
+        return keep
+    }
+
     fun delete(listId: String, id: String) {
         items(listId).document(id).delete()
     }

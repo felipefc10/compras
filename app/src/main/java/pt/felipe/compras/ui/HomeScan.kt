@@ -60,12 +60,15 @@ fun LinkHomeSheet(vm: AppViewModel, ean: String, count: Int, items: List<Item>, 
     var looked by remember { mutableStateOf(false) }
     LaunchedEffect(ean) { product = vm.lookupHome(ean).second; looked = true }
     var query by remember { mutableStateOf("") }
-    var newName by remember(product) { mutableStateOf(product?.name ?: "") }
-    val words = nameKey(product?.name ?: "").split(" ").filter { it.length > 2 }.toSet()
-    val candidates = remember(items, query, words) {
+    // A new item gets the generic name ("Queijo emmental"), so the next brand of it joins the same item.
+    var newName by remember(product) { mutableStateOf(product?.let { pt.felipe.compras.logic.genericName(it.name, it.brand) } ?: "") }
+    val same = remember(items, product) { product?.let { pt.felipe.compras.logic.likelySameItem(items, it.name, it.brand) } }
+    val words = pt.felipe.compras.logic.coreWords(product?.name ?: "", product?.brand ?: "").toSet()
+    val candidates = remember(items, query, words, same) {
         val k = nameKey(query)
         val pool = if (k.isNotEmpty()) items.filter { k.split(" ").all { w -> it.nameKey.contains(w) } } else items.filter { it.stock != null || it.onList }
-        pool.sortedWith(compareByDescending<Item> { it.nameKey.split(" ").count { w -> w in words } }.thenByDescending { it.stock != null }).take(8)
+        pool.filter { it.id != same?.id }
+            .sortedWith(compareByDescending<Item> { pt.felipe.compras.logic.coreWords(it.name).count { w -> w in words } }.thenByDescending { it.stock != null }).take(8)
     }
     fun link(item: Item) { vm.linkEan(item, ean); onLinked(item) }
 
@@ -78,7 +81,21 @@ fun LinkHomeSheet(vm: AppViewModel, ean: String, count: Int, items: List<Item>, 
                 !looked -> Text("A procurar o produto…", color = p.muted, fontSize = 14.sp)
                 else -> Text("Código $ean — as lojas não o conhecem.", color = p.muted, fontSize = 14.sp)
             }
-            OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Procurar nos teus itens") }, colors = fieldColors(), modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp))
+            same?.let { s ->
+                // Another brand of something you already have: one tap, and it counts in the same stock.
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(14.dp)).background(p.ok.copy(alpha = 0.12f))
+                        .border(1.5.dp, p.ok, RoundedCornerShape(14.dp)).clickable(role = Role.Button) { link(s) }.padding(14.dp)
+                        .semantics { contentDescription = "É ${s.name}, outra marca. Ligar." },
+                ) {
+                    Text("É ${s.name}?", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    Text(
+                        "Outra marca, a mesma coisa: conta no mesmo stock" + (s.stock?.let { " (tens $it)" } ?: "") + ". Toca para ligar.",
+                        color = p.muted, fontSize = 14.sp,
+                    )
+                }
+            }
+            OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text(if (same != null) "Ou outro dos teus itens" else "Procurar nos teus itens") }, colors = fieldColors(), modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp))
             for (it in candidates) {
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(10.dp)).clickable { link(it) }.padding(horizontal = 8.dp)
