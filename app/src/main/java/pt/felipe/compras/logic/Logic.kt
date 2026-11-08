@@ -179,14 +179,12 @@ fun eur(n: Double?): String = if (n == null) "" else String.format(Locale.forLan
 
 /* ---------------- stock at home ---------------- */
 
-fun stockTarget(item: Item): Int = maxOf(item.buyTo, item.minStock)
-
 fun isLow(item: Item): Boolean = item.stock != null && item.minStock > 0 && item.stock < item.minStock
 
-/** How many packs to buy: enough to reach the target for tracked items, else the typed quantity. */
+/** How many packs to buy: the minimum's worth when it's running low (below 3? buy 3), else the typed quantity. */
 fun plannedQty(item: Item): Int {
     val s = item.stock
-    if (s != null && item.minStock > 0 && s < stockTarget(item)) return stockTarget(item) - s
+    if (s != null && item.minStock > 0 && s < item.minStock) return item.minStock
     return qtyNumber(item.qty).let { kotlin.math.ceil(it).toInt() }.coerceAtLeast(1)
 }
 
@@ -257,30 +255,21 @@ fun guessCategory(name: String, items: List<Item>): String {
 
 /* ---------------- scanning at home ---------------- */
 
-enum class HomeAction { USED, STORED, TO_LIST }
-
-/** What a scan at home most likely means: used one up, unless there's none left to use. */
-fun defaultHomeAction(item: Item): HomeAction = if ((item.stock ?: 0) > 0) HomeAction.USED else HomeAction.STORED
-
-/** Count after the action (null = the action doesn't change the count). */
-fun countAfter(item: Item, action: HomeAction): Int? = when (action) {
-    HomeAction.USED -> ((item.stock ?: 0) - 1).coerceAtLeast(0)
-    HomeAction.STORED -> (item.stock ?: 0) + 1
-    HomeAction.TO_LIST -> null
-}
-
 /** Tally for "Arrumar compras": scans of the same barcode within [gapMs] are one physical scan (camera bounce). */
 class PutAway(private val gapMs: Long = 1500) {
     private var last = ""
     private var lastAt = 0L
-    val known = linkedMapOf<String, Int>()     // item id -> packs stored
+    val known = linkedMapOf<String, Int>()     // item id -> packs scanned
+    val added = linkedMapOf<String, Int>()     // item id -> packs added (the rest were already counted)
+    fun markAdded(itemId: String) { added[itemId] = (added[itemId] ?: 0) + 1 }
     val unknown = linkedMapOf<String, Int>()   // barcode -> packs
     fun accept(ean: String, now: Long): Boolean {
         if (ean == last && now - lastAt < gapMs) return false
         last = ean; lastAt = now
         return true
     }
-    fun stored(itemId: String) { known[itemId] = (known[itemId] ?: 0) + 1 }
+    /** Packs scanned so far for this item in this session (1 for the first scan). */
+    fun stored(itemId: String): Int { val n = (known[itemId] ?: 0) + 1; known[itemId] = n; return n }
     fun unknownScan(ean: String) { unknown[ean] = (unknown[ean] ?: 0) + 1 }
     val total get() = known.values.sum() + unknown.values.sum()
 }
@@ -304,10 +293,14 @@ fun usePerWeek(used: List<Long>, now: Long): Double? {
     return (recent.size - 1) * 7.0 * DAY / span // uses between the first and the last
 }
 
-/** Suggested (minimum, top-up): enough for about half a week, topping up to about a week and a half. */
-fun suggestStock(item: Item, now: Long): Pair<Int, Int>? {
+/** Suggested minimum: about a week's use (buying the minimum then lasts about a week). */
+fun suggestStock(item: Item, now: Long): Int? {
     val w = usePerWeek(item.used, now) ?: return null
-    val min = kotlin.math.ceil(w / 2).toInt().coerceAtLeast(1)
-    val to = kotlin.math.ceil(w * 1.5).toInt().coerceAtLeast(min + 1)
-    return min to to
+    return kotlin.math.ceil(w - 0.05).toInt().coerceAtLeast(1)
 }
+
+/** Packs of this item already counted at home for its latest purchase ("Terminar compras" or a receipt in the last day). */
+fun alreadyCounted(item: Item, now: Long): Int = if (now - item.lastBought < 24 * 3600_000L) item.lastBoughtQty else 0
+
+/** In "Arrumar compras", the [n]-th scan of an item adds a pack only beyond what the purchase already counted. */
+fun putAwayAdds(item: Item, n: Int, now: Long): Boolean = n > alreadyCounted(item, now)

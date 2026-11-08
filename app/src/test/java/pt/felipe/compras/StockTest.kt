@@ -19,13 +19,13 @@ import pt.felipe.compras.logic.restock
 import pt.felipe.compras.logic.shelves
 
 class StockTest {
-    private fun item(name: String, stock: Int? = null, min: Int = 0, buyTo: Int = 0, onList: Boolean = false, inCart: Boolean = false,
+    private fun item(name: String, stock: Int? = null, min: Int = 0, onList: Boolean = false, inCart: Boolean = false,
                      auto: Boolean = false, snoozed: Boolean = false, qty: String = "", cartQty: Int = 0, category: String = "Mercearia") =
-        Item("id-$name", name, nameKey(name), category = category, qty = qty, stock = stock, minStock = min, buyTo = buyTo,
+        Item("id-$name", name, nameKey(name), category = category, qty = qty, stock = stock, minStock = min,
             onList = onList, inCart = inCart, autoAdded = auto, snoozed = snoozed, cartQty = cartQty)
 
     @Test fun `stock fields survive the database round trip, and old items stay untracked`() {
-        val i = item("Leite", stock = 2, min = 3, buyTo = 5, auto = true).copy(cartQty = 4)
+        val i = item("Leite", stock = 2, min = 3, auto = true).copy(cartQty = 4)
         assertEquals(i, itemFrom(i.id, i.toMap()))
         assertEquals(null, itemFrom("x", mapOf("name" to "Sal")).stock)
     }
@@ -37,12 +37,13 @@ class StockTest {
         assertFalse(isLow(item("D", stock = null, min = 3)))
     }
 
-    @Test fun `planned quantity tops up to the target, else uses the typed quantity`() {
-        assertEquals(4, plannedQty(item("Leite", stock = 1, min = 3, buyTo = 5)))
-        assertEquals(2, plannedQty(item("Ovos", stock = 1, min = 3)))
+    @Test fun `planned quantity is the minimum when low, else the typed quantity`() {
+        assertEquals(3, plannedQty(item("Leite", stock = 1, min = 3)))
+        assertEquals(1, plannedQty(item("Ovos", stock = 0, min = 1)))
+        assertEquals(1, plannedQty(item("Arroz", stock = 5, min = 3)))
         assertEquals(2, plannedQty(item("Água", qty = "2")))
         assertEquals(1, plannedQty(item("Sal")))
-        assertEquals(6, cartCount(item("Leite", stock = 1, min = 3, buyTo = 5, cartQty = 6)))
+        assertEquals(6, cartCount(item("Leite", stock = 1, min = 3, cartQty = 6)))
     }
 
     @Test fun `the rule puts low items on the list and takes them off when restocked`() {
@@ -62,7 +63,7 @@ class StockTest {
     @Test fun `cart total counts packs from the stepper`() {
         val e = mapOf("mercadona" to MarketEntry(manual = 1.0))
         val cart = listOf(
-            item("Leite", stock = 1, min = 3, inCart = true, onList = true).copy(products = e),           // plan 2
+            item("Leite", stock = 1, min = 2, inCart = true, onList = true).copy(products = e),           // plan 2
             item("Iogurte", inCart = true, onList = true, cartQty = 3).copy(products = e),                // stepper 3
             item("Fruta", qty = "1,5 kg", inCart = true, onList = true).copy(products = e),              // weight kept: 1.5
         )
@@ -70,8 +71,8 @@ class StockTest {
     }
 
     @Test fun `finishing shopping adds the bought packs to tracked items only`() {
-        val r = restock(listOf(item("Leite", stock = 1, min = 3, buyTo = 5), item("Carne")))
-        assertEquals(1, r[0].before); assertEquals(5, r[0].after); assertEquals(4, r[0].bought)
+        val r = restock(listOf(item("Leite", stock = 1, min = 3), item("Carne")))
+        assertEquals(1, r[0].before); assertEquals(4, r[0].after); assertEquals(3, r[0].bought)
         assertEquals(null, r[1].after)
     }
 
@@ -95,5 +96,17 @@ class StockTest {
         assertEquals("Bebidas", guessCategory("Água das Pedras", emptyList()))
         assertEquals("Higiene", guessCategory("Papel higiénico", emptyList()))
         assertEquals("Outros", guessCategory("Pilhas AA", emptyList()))
+    }
+
+    @Test fun `put-away confirms packs the purchase already counted and adds the rest`() {
+        val now = 1_800_000_000_000L
+        val bought = item("Leite", stock = 4, min = 3).copy(lastBought = now - 3600_000, lastBoughtQty = 2)
+        assertEquals(false, pt.felipe.compras.logic.putAwayAdds(bought, 1, now))
+        assertEquals(false, pt.felipe.compras.logic.putAwayAdds(bought, 2, now))
+        assertEquals(true, pt.felipe.compras.logic.putAwayAdds(bought, 3, now))
+        val old = bought.copy(lastBought = now - 3 * 86_400_000L)
+        assertEquals(true, pt.felipe.compras.logic.putAwayAdds(old, 1, now))
+        val tally = pt.felipe.compras.logic.PutAway()
+        assertEquals(1, tally.stored("a")); assertEquals(2, tally.stored("a"))
     }
 }

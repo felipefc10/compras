@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -31,7 +30,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,79 +43,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import pt.felipe.compras.data.Item
 import pt.felipe.compras.data.Product
 import pt.felipe.compras.data.nameKey
-import pt.felipe.compras.logic.HomeAction
 import pt.felipe.compras.logic.PutAway
-import pt.felipe.compras.logic.countAfter
-import pt.felipe.compras.logic.defaultHomeAction
-
-/**
- * A scan at home: one sheet, three outcomes, the likely one preselected. If you don't touch it,
- * it confirms itself after 3 s, so finishing a bottle is scan-and-walk-away. Undo stays in the toast.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun HomeScanSheet(vm: AppViewModel, item: Item, product: Product?, onClose: () -> Unit) {
-    val p = LocalPalette.current
-    var action by remember { mutableStateOf(defaultHomeAction(item)) }
-    var touched by remember { mutableStateOf(false) }
-    var progress by remember { mutableFloatStateOf(0f) }
-    fun confirm() { vm.homeAction(item, action); onClose() }
-    LaunchedEffect(touched) {
-        if (touched) return@LaunchedEffect
-        val steps = 30
-        for (i in 1..steps) { delay(100); progress = i / steps.toFloat() }
-        confirm()
-    }
-    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-            Text(item.name.uppercase(), fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = p.ink)
-            Text(
-                listOfNotNull(product?.name?.takeIf { it != item.name }, if (item.stock == null) "ainda não controlado em casa" else "em casa: ${item.stock}").joinToString(" · "),
-                color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (a in HomeAction.entries) {
-                    val on = a == action
-                    val enabled = a != HomeAction.USED || (item.stock ?: 0) > 0
-                    val sub = when (a) {
-                        HomeAction.TO_LIST -> if (item.onList) "já está" else "comprar"
-                        else -> "fica ${countAfter(item, a)}"
-                    }
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.weight(1f).heightIn(min = 64.dp).clip(RoundedCornerShape(12.dp))
-                            .background(if (on) p.act else Color.Transparent).border(1.5.dp, if (on) p.act else p.line, RoundedCornerShape(12.dp))
-                            .clickable(enabled = enabled, role = Role.RadioButton) { action = a; touched = true }
-                            .padding(vertical = 10.dp, horizontal = 4.dp)
-                            .semantics { contentDescription = label(a) },
-                    ) {
-                        Text(label(a), fontWeight = FontWeight.Bold, color = if (on) p.actInk else if (enabled) p.ink else p.line, textAlign = TextAlign.Center)
-                        Text(sub, fontSize = 12.sp, color = if (on) p.actInk.copy(alpha = 0.85f) else p.muted)
-                    }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            if (!touched) {
-                LinearProgressIndicator(progress = { progress }, color = p.act, trackColor = p.line, modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)))
-                Text("Confirma sozinho. Toca numa opção para escolher outra.", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
-            }
-            PrimaryButton("Confirmar · ${label(action)}", modifier = Modifier.fillMaxWidth()) { confirm() }
-        }
-    }
-}
-
-private fun label(a: HomeAction) = when (a) {
-    HomeAction.USED -> "Gastei"
-    HomeAction.STORED -> "Arrumei"
-    HomeAction.TO_LIST -> "Lista"
-}
 
 /** A barcode nothing is linked to yet: say which item it is (or make a new one). Remembered from then on. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -195,9 +127,10 @@ fun PutAwayScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, I
             if (tally.accept(ean, System.currentTimeMillis())) {
                 val hit = pt.felipe.compras.logic.findByEan(items, ean, null)?.first
                 if (hit != null) {
-                    vm.storeQuietly(hit.id)
-                    tally.stored(hit.id)
-                    flash = "+1 ${hit.name} · agora ${(hit.stock ?: 0) + tally.known.getValue(hit.id)}" to true
+                    val n = tally.stored(hit.id)
+                    val now = items.firstOrNull { it.id == hit.id } ?: hit
+                    flash = if (vm.putAway(now, n)) { tally.markAdded(hit.id); "+1 ${hit.name}" to true }
+                    else "✓ ${hit.name} · já contado nas compras" to true
                     tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
                     view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                 } else {
@@ -226,13 +159,14 @@ fun PutAwayScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, I
             if (tally.total == 0) Text("Lê cada produto ao arrumar. Cada leitura conta +1 em casa.", color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
             for ((id, n) in tally.known.entries.toList().takeLast(4)) Row(Modifier.padding(top = 4.dp)) {
                 Text(byId[id]?.name ?: "?", color = Color.White, modifier = Modifier.weight(1f))
-                Text("+$n", color = p.ok, fontWeight = FontWeight.Bold)
+                val add = tally.added[id] ?: 0
+                Text(listOfNotNull("+$add".takeIf { add > 0 }, "✓${n - add}".takeIf { n > add }).joinToString(" · "), color = p.ok, fontWeight = FontWeight.Bold)
             }
             if (tally.unknown.isNotEmpty()) Text(
                 "${tally.unknown.values.sum()} por ligar no fim", color = p.tag, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp),
             )
             Box(Modifier.padding(top = 10.dp)) {
-                PrimaryButton(if (tally.total == 0) "Fechar" else "Terminar · ${tally.total} arrumados", modifier = Modifier.fillMaxWidth()) { onFinish(tally.unknown.toMap()) }
+                PrimaryButton(if (tally.total == 0) "Fechar" else "Terminar · ${tally.total} lidos", modifier = Modifier.fillMaxWidth()) { onFinish(tally.unknown.toMap()) }
             }
         }
     }

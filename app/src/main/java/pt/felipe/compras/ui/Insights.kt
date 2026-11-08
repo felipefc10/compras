@@ -38,23 +38,23 @@ private val PT = Locale.forLanguageTag("pt-PT")
 
 fun shortDate(t: Long): String = SimpleDateFormat("d MMM", PT).format(t)
 
-/** "Gastas cerca de 4 por semana. Sugestão: mínimo 2, comprar até 6 [Usar]" once there's enough history. */
+/** "Gastas cerca de 4 por semana. Sugestão: mínimo 4 [Usar]" once there's enough history. */
 @Composable
 fun StockSuggestion(vm: AppViewModel, item: Item) {
     val p = LocalPalette.current
     val now = System.currentTimeMillis()
     val s = suggestStock(item, now) ?: return
     val rate = usePerWeek(item.used, now) ?: return
-    if (s.first == item.minStock && s.second == maxOf(item.buyTo, item.minStock)) return
+    if (s == item.minStock) return
     Row(
         Modifier.fillMaxWidth().padding(vertical = 6.dp).background(p.bg, RoundedCornerShape(12.dp)).padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "Gastas cerca de ${"%.1f".format(PT, rate).removeSuffix(",0")} por semana. Sugestão: mínimo ${s.first}, comprar até ${s.second}.",
+            "Gastas cerca de ${"%.1f".format(PT, rate).removeSuffix(",0")} por semana. Sugestão: mínimo $s.",
             color = p.ink, fontSize = 14.sp, modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = { vm.setMinBuyTo(item, s.first, s.second) }) { Text("Usar") }
+        TextButton(onClick = { vm.setMin(item, s) }) { Text("Usar") }
     }
 }
 
