@@ -158,6 +158,7 @@ fun findByEan(items: List<Item>, ean: String, marketId: String?): Pair<Item, Str
     if (ean.isBlank()) return null
     val hits = items.flatMap { it.products.mapNotNull { (m, e) -> if (e.picks.any { p -> p.ean == ean } || e.best?.ean == ean) it to m else null } }
     return hits.firstOrNull { it.second == marketId } ?: hits.firstOrNull()
+        ?: items.firstOrNull { ean in it.eans }?.let { it to (marketId ?: "") }
 }
 
 data class CartTotal(val sum: Double, val priced: Int, val missing: Int)
@@ -264,4 +265,34 @@ fun guessCategory(name: String, items: List<Item>): String {
     fun hit(w: String) = if (" " in w) k.contains(w) else tokens.any { t -> t == w || t == w + "s" || t == w + "es" || (w.length >= 6 && t.startsWith(w)) }
     for ((cat, words) in CATEGORY_WORDS) if (words.any(::hit)) return cat
     return "Outros"
+}
+
+/* ---------------- scanning at home ---------------- */
+
+enum class HomeAction { USED, STORED, TO_LIST }
+
+/** What a scan at home most likely means: used one up, unless there's none left to use. */
+fun defaultHomeAction(item: Item): HomeAction = if ((item.stock ?: 0) > 0) HomeAction.USED else HomeAction.STORED
+
+/** Count after the action (null = the action doesn't change the count). */
+fun countAfter(item: Item, action: HomeAction): Int? = when (action) {
+    HomeAction.USED -> ((item.stock ?: 0) - 1).coerceAtLeast(0)
+    HomeAction.STORED -> (item.stock ?: 0) + 1
+    HomeAction.TO_LIST -> null
+}
+
+/** Tally for "Arrumar compras": scans of the same barcode within [gapMs] are one physical scan (camera bounce). */
+class PutAway(private val gapMs: Long = 1500) {
+    private var last = ""
+    private var lastAt = 0L
+    val known = linkedMapOf<String, Int>()     // item id -> packs stored
+    val unknown = linkedMapOf<String, Int>()   // barcode -> packs
+    fun accept(ean: String, now: Long): Boolean {
+        if (ean == last && now - lastAt < gapMs) return false
+        last = ean; lastAt = now
+        return true
+    }
+    fun stored(itemId: String) { known[itemId] = (known[itemId] ?: 0) + 1 }
+    fun unknownScan(ean: String) { unknown[ean] = (unknown[ean] ?: 0) + 1 }
+    val total get() = known.values.sum() + unknown.values.sum()
 }

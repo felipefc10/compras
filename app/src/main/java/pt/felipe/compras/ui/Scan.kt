@@ -69,7 +69,7 @@ fun PriceField(value: String, onChange: (String) -> Unit, modifier: Modifier = M
 }
 
 @Composable
-private fun ProductCard(p: Product) {
+fun ProductCard(p: Product) {
     val pal = LocalPalette.current
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(pal.bg).padding(10.dp),

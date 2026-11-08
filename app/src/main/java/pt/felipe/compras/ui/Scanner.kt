@@ -64,7 +64,14 @@ import java.util.concurrent.Executors
 
 /** Full-screen camera that returns the first product barcode it reads (EAN-13/8, UPC). The number can also be typed. */
 @Composable
-fun BarcodeScanner(onResult: (String) -> Unit, onClose: () -> Unit) {
+fun BarcodeScanner(
+    onResult: (String) -> Unit, onClose: () -> Unit,
+    title: String = "Aponta ao código de barras",
+    /** Keep the camera open and report every new code (put-away mode). */
+    continuous: Boolean = false,
+    /** Shown above the manual-entry field (e.g. the put-away tally). */
+    extra: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {},
+) {
     val ctx = LocalContext.current
     var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var denied by remember { mutableStateOf(false) }
@@ -77,7 +84,7 @@ fun BarcodeScanner(onResult: (String) -> Unit, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     run {
         Box(Modifier.fillMaxSize().zIndex(10f).background(Color.Black).pointerInput(Unit) { detectTapGestures { } }.imePadding()) {
-            if (granted) CameraPreview { code -> done(code) }
+            if (granted) CameraPreview(continuous) { code -> done(code) }
             else Text(
                 if (denied) "Sem acesso à câmara. Permite a câmara nas definições do Android, ou escreve o número em baixo." else "A pedir acesso à câmara…",
                 color = Color.White, modifier = Modifier.align(Alignment.Center).padding(32.dp),
@@ -88,23 +95,24 @@ fun BarcodeScanner(onResult: (String) -> Unit, onClose: () -> Unit) {
                     .border(3.dp, Color(0xFFFFD43B), RoundedCornerShape(16.dp)),
             )
             Row(Modifier.statusBarsPadding().padding(8.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Aponta ao código de barras", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
+                Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
                 IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, contentDescription = "Fechar", tint = Color.White) }
             }
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.6f))
                     .navigationBarsPadding().padding(16.dp),
             ) {
+                extra()
                 Text("Ou escreve o número do código", color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         typed, { typed = it.filter(Char::isDigit).take(14) }, singleLine = true, placeholder = { Text("5601234567890") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { if (typed.length >= 8) done(typed) }),
+                        keyboardActions = KeyboardActions(onDone = { if (typed.length >= 8) { done(typed); if (continuous) typed = "" } }),
                         colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White, focusedBorderColor = Color(0xFFFFD43B), unfocusedBorderColor = Color.White.copy(alpha = 0.5f), cursorColor = Color.White),
                         modifier = Modifier.weight(1f),
                     )
-                    PrimaryButton("Usar", small = true, enabled = typed.length >= 8) { done(typed) }
+                    PrimaryButton("Usar", small = true, enabled = typed.length >= 8) { done(typed); if (continuous) typed = "" }
                 }
             }
         }
@@ -112,7 +120,7 @@ fun BarcodeScanner(onResult: (String) -> Unit, onClose: () -> Unit) {
 }
 
 @Composable
-private fun CameraPreview(onCode: (String) -> Unit) {
+private fun CameraPreview(continuous: Boolean, onCode: (String) -> Unit) {
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val latest by rememberUpdatedState(onCode)
@@ -126,6 +134,7 @@ private fun CameraPreview(onCode: (String) -> Unit) {
             BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8, Barcode.FORMAT_UPC_A, Barcode.FORMAT_UPC_E).build(),
         )
         var reported = false
+        var lastAt = 0L
         val providerFuture = ProcessCameraProvider.getInstance(ctx)
         providerFuture.addListener({
             val provider = providerFuture.get()
@@ -137,8 +146,10 @@ private fun CameraPreview(onCode: (String) -> Unit) {
                 scanner.process(InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees))
                     .addOnSuccessListener { codes ->
                         val code = codes.firstNotNullOfOrNull { it.rawValue?.takeIf { v -> v.length >= 8 && v.all(Char::isDigit) } }
-                        if (code != null && !reported) {
-                            reported = true
+                        val now = System.currentTimeMillis()
+                        if (code != null && !reported && now - lastAt > 300) {
+                            if (!continuous) reported = true
+                            lastAt = now
                             ContextCompat.getMainExecutor(ctx).execute { latest(code) }
                         }
                     }

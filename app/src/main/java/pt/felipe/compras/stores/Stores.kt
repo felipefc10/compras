@@ -40,6 +40,8 @@ class Stores(private val fetch: suspend (String) -> String = ::httpGet) : StoreA
             "auchan" to "www.auchan.pt",
         )
         val ONLINE = HOSTS.keys
+        /** Stores whose search accepts a barcode. */
+        val BARCODE get() = BARCODE_SEARCH
 
         private const val UA =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36"

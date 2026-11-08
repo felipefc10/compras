@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -72,7 +73,10 @@ import pt.felipe.compras.logic.shelves
 
 /** What's at home: low items first, then by place, each with − count +. */
 @Composable
-fun CasaPane(vm: AppViewModel, snap: Snapshot, modifier: Modifier, navPad: Boolean, onOpen: (String) -> Unit, onNew: (String, Boolean) -> Unit) {
+fun CasaPane(
+    vm: AppViewModel, snap: Snapshot, modifier: Modifier, navPad: Boolean, onOpen: (String) -> Unit, onNew: (String, Boolean) -> Unit,
+    onScan: () -> Unit, onPutAway: () -> Unit,
+) {
     val p = LocalPalette.current
     val shelf = remember(snap.items) { shelves(snap.items) }
     Box(modifier.fillMaxHeight().background(p.bg)) {
@@ -92,6 +96,14 @@ fun CasaPane(vm: AppViewModel, snap: Snapshot, modifier: Modifier, navPad: Boole
                                 },
                                 color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp),
                             )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(top = 12.dp).height(44.dp).clip(RoundedCornerShape(12.dp)).border(1.5.dp, p.act, RoundedCornerShape(12.dp))
+                                    .clickable(role = Role.Button, onClick = onPutAway).padding(horizontal = 14.dp),
+                            ) {
+                                Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, tint = p.act, modifier = Modifier.size(20.dp))
+                                Text("Arrumar compras", color = p.act, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -113,7 +125,7 @@ fun CasaPane(vm: AppViewModel, snap: Snapshot, modifier: Modifier, navPad: Boole
                 StockGroup(place, null, list, warn = false, vm, onOpen)
             }
         }
-        TrackBar(snap.items, Modifier.align(Alignment.BottomCenter), navPad) { text, existing ->
+        TrackBar(snap.items, Modifier.align(Alignment.BottomCenter), navPad, onScan) { text, existing ->
             val known = existing ?: snap.items.firstOrNull { it.nameKey == nameKey(text) }
             if (known != null) vm.trackByName(known.name, known)?.let(onOpen) else if (text.isNotBlank()) onNew(text, true)
         }
@@ -202,7 +214,7 @@ private fun RoundButton(text: String, enabled: Boolean, label: String, onClick: 
 
 /** "Controlar item…": pick an existing item or type a new one to start counting it. */
 @Composable
-private fun TrackBar(items: List<Item>, modifier: Modifier, navPad: Boolean, onTrack: (String, Item?) -> Unit) {
+private fun TrackBar(items: List<Item>, modifier: Modifier, navPad: Boolean, onScan: () -> Unit, onTrack: (String, Item?) -> Unit) {
     val p = LocalPalette.current
     var text by rememberSaveable { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
@@ -234,6 +246,11 @@ private fun TrackBar(items: List<Item>, modifier: Modifier, navPad: Boolean, onT
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(52.dp).shadow(6.dp, CircleShape).background(p.surface, CircleShape).border(1.dp, p.line, CircleShape)
+                        .clickable(role = Role.Button, onClick = onScan).semantics { contentDescription = "Ler código em casa" },
+                ) { Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, tint = p.ink) }
                 BasicTextField(
                     value = text, onValueChange = { text = it }, singleLine = true,
                     textStyle = TextStyle(fontFamily = Body, fontSize = 17.sp, color = p.ink), cursorBrush = SolidColor(p.act),
