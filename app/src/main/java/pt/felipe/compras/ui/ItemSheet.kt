@@ -1,0 +1,266 @@
+package pt.felipe.compras.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+import pt.felipe.compras.data.Item
+import pt.felipe.compras.data.Market
+import pt.felipe.compras.data.Mode
+import pt.felipe.compras.data.Seed
+import pt.felipe.compras.data.nameKey
+import pt.felipe.compras.logic.eur
+import pt.felipe.compras.logic.priceAt
+
+/** Saves [value] shortly after typing stops, and once more when it leaves the screen, so nothing typed is lost. */
+@Composable
+fun AutoSave(value: String, save: (String) -> Unit) {
+    val latest by rememberUpdatedState(value)
+    val saver by rememberUpdatedState(save)
+    val saved = remember { mutableStateOf(value) }
+    LaunchedEffect(value) {
+        if (value == saved.value) return@LaunchedEffect
+        delay(500)
+        saved.value = value
+        saver(value)
+    }
+    DisposableEffect(Unit) {
+        onDispose { if (latest != saved.value) { saved.value = latest; saver(latest) } }
+    }
+}
+
+@Composable
+fun fieldColors() = LocalPalette.current.let { p ->
+    OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = p.act, unfocusedBorderColor = p.line, focusedContainerColor = p.bg, unfocusedContainerColor = p.bg,
+        focusedTextColor = p.ink, unfocusedTextColor = p.ink, focusedLabelColor = p.act, unfocusedLabelColor = p.muted, cursorColor = p.act,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, onClose: () -> Unit, onPick: (String) -> Unit) {
+    val p = LocalPalette.current
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var name by remember(item.id) { mutableStateOf(item.name) }
+    var qty by remember(item.id) { mutableStateOf(item.qty) }
+    var note by remember(item.id) { mutableStateOf(item.note) }
+    var removed by remember { mutableStateOf(false) }
+    val current by rememberUpdatedState(item)
+
+    AutoSave(name) { v -> val n = v.trim(); if (!removed && n.isNotEmpty() && n != current.name) vm.patch(item.id, mapOf("name" to n, "nameKey" to nameKey(n))) }
+    AutoSave(qty) { v -> if (!removed) vm.patch(item.id, mapOf("qty" to v.trim())) }
+    AutoSave(note) { v -> if (!removed) vm.patch(item.id, mapOf("note" to v.trim())) }
+
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = state, containerColor = p.surface) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+            Text(
+                item.name.uppercase(), fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = p.ink,
+                modifier = Modifier.padding(horizontal = 16.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(16.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(name, { name = it }, label = { Text("Nome") }, singleLine = true, colors = fieldColors(), modifier = Modifier.weight(1f))
+                    OutlinedTextField(qty, { qty = it }, label = { Text("Quant.") }, singleLine = true, colors = fieldColors(), modifier = Modifier.width(96.dp), placeholder = { Text("1") })
+                }
+                Spacer(Modifier.height(10.dp))
+                CategoryPicker(item.category) { vm.patch(item.id, mapOf("category" to it)) }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(note, { note = it }, label = { Text("Nota") }, placeholder = { Text("Ex.: só se estiver em promoção") }, colors = fieldColors(), modifier = Modifier.fillMaxWidth())
+
+                SectionLabel("Onde se compra", Modifier.padding(top = 18.dp, bottom = 2.dp))
+                Text(
+                    when {
+                        item.markets.isEmpty() -> "Sem mercado escolhido: aparece em todos."
+                        item.markets.size > 1 -> "Toca na estrela para escolher o preferido."
+                        else -> "Só aparece neste mercado."
+                    },
+                    color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 10.dp),
+                )
+                for (m in markets) MarketRow(vm, item, m, onPick)
+            }
+            Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (item.onList) GhostButton("Tirar da lista", Modifier.weight(1f)) { vm.patch(item.id, mapOf("onList" to false, "inCart" to false)); onClose() }
+                else PrimaryButton("Pôr na lista", modifier = Modifier.weight(1f)) { vm.patch(item.id, mapOf("onList" to true, "inCart" to false, "addedAt" to System.currentTimeMillis())); onClose() }
+                GhostButton("Esquecer item", Modifier.weight(1f), danger = true) { removed = true; vm.forget(item); onClose() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryPicker(value: String, onChange: (String) -> Unit) {
+    val p = LocalPalette.current
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(p.bg).border(1.dp, p.line, RoundedCornerShape(10.dp))
+                .clickable(role = Role.DropdownList) { open = true }.padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Text("Categoria", fontSize = 12.sp, color = p.muted)
+            Text(value, color = p.ink, fontSize = 16.sp)
+        }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            for (c in Seed.CATEGORIES) DropdownMenuItem(text = { Text(c) }, onClick = { open = false; onChange(c) })
+        }
+    }
+}
+
+@Composable
+private fun MarketRow(vm: AppViewModel, item: Item, m: Market, onPick: (String) -> Unit) {
+    val p = LocalPalette.current
+    val c = Color(m.color)
+    val on = m.id in item.markets
+    val e = item.products[m.id]
+    val price = priceAt(item, m.id)
+    val picks = if (e?.mode == Mode.CHEAPEST) emptyList() else e?.picks.orEmpty()
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        Modifier.padding(bottom = 8.dp).fillMaxWidth().clip(shape)
+            .border(1.dp, if (on) c.copy(alpha = 0.6f) else p.line, shape)
+            .background(if (on) c.copy(alpha = 0.05f) else Color.Transparent),
+    ) {
+        Row(Modifier.heightIn(min = 54.dp).padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f).clickable(role = Role.Switch) {
+                    vm.setMarkets(item, if (on) item.markets - m.id else item.markets + m.id)
+                }.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(24.dp).background(if (on) c else Color.Transparent, RoundedCornerShape(6.dp))
+                        .border(2.dp, if (on) c else p.muted, RoundedCornerShape(6.dp)),
+                ) { if (on) Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(16.dp)) }
+                Text(m.name, fontWeight = FontWeight.Medium, color = p.ink)
+            }
+            if (on && item.markets.size > 1) {
+                val pref = item.preferred == m.id
+                IconButton(onClick = { vm.setPreferred(item, m.id) }) {
+                    Icon(if (pref) Icons.Rounded.Star else Icons.Rounded.StarBorder, contentDescription = "Preferir ${m.name}", tint = if (pref) Color(0xFFE3A008) else p.muted)
+                }
+            }
+            if (price != null) PriceTag(price, small = true)
+        }
+        if (on) Column(Modifier.padding(start = 46.dp, end = 12.dp, bottom = 12.dp)) {
+            if (e?.mode == Mode.CHEAPEST) {
+                Text(
+                    "O mais barato por kg/L para “${e.term}”" + (if (e.filter.isNotBlank()) " (${e.filter})" else "") + (e.best?.let { " — agora: ${it.name}" } ?: ""),
+                    fontSize = 14.sp, color = p.ink, modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
+            for (pk in picks) Row(Modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (pk.image.isNotBlank()) AsyncImage(pk.image, null, Modifier.size(36.dp).clip(RoundedCornerShape(6.dp)).background(Color.White))
+                Text(
+                    pk.name + (if (pk.size.isNotBlank()) " · ${pk.size}" else "") + " · ${eur(pk.price)}" + (if (!pk.available) " · esgotado" else ""),
+                    fontSize = 14.sp, color = if (pk.available) p.ink else p.danger,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (m.online) {
+                    SmallButton(if (picks.isNotEmpty() || e?.mode == Mode.CHEAPEST) "Mudar produto" else "Escolher produto") { onPick(m.id) }
+                }
+                if (picks.isEmpty() && e?.mode != Mode.CHEAPEST) ManualPrice(e?.manual) { vm.item(item.id)?.let { now -> vm.setManual(now, m.id, it) } }
+                if (picks.isNotEmpty() || e?.mode == Mode.CHEAPEST) TextButton(onClick = { vm.setEntry(item, m.id, null) }) { Text("Esquecer produto") }
+            }
+            if (e != null && e.checkedAt > 0) Text("Preço verificado ${ago(e.checkedAt)}", fontSize = 12.sp, color = p.muted, modifier = Modifier.padding(top = 6.dp))
+        }
+    }
+}
+
+@Composable
+private fun ManualPrice(initial: Double?, onSave: (Double?) -> Unit) {
+    var v by remember { mutableStateOf(initial?.let { String.format(java.util.Locale.forLanguageTag("pt-PT"), "%.2f", it) } ?: "") }
+    AutoSave(v) { s -> onSave(s.trim().replace(',', '.').toDoubleOrNull()) }
+    OutlinedTextField(
+        v, { v = it.filter { ch -> ch.isDigit() || ch == ',' || ch == '.' } }, singleLine = true,
+        placeholder = { Text("Preço €") }, colors = fieldColors(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.width(120.dp),
+    )
+}
+
+@Composable
+fun SmallButton(label: String, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.height(40.dp).clip(RoundedCornerShape(10.dp)).background(p.act)
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp),
+    ) {
+        Icon(Icons.Rounded.Search, null, tint = p.actInk, modifier = Modifier.size(18.dp))
+        Text(label, color = p.actInk, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+    }
+}
+
+@Composable
+fun GhostButton(label: String, modifier: Modifier = Modifier, danger: Boolean = false, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.height(48.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, p.line, RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClick = onClick),
+    ) { Text(label, color = if (danger) p.danger else p.ink, fontWeight = FontWeight.Bold) }
+}
+
+fun ago(t: Long): String {
+    val min = ((System.currentTimeMillis() - t) / 60000).toInt()
+    return when {
+        min < 2 -> "agora mesmo"
+        min < 60 -> "há $min min"
+        min < 60 * 24 -> "há ${(min + 30) / 60} h"
+        else -> "há ${(min + 720) / 1440} dias"
+    }
+}

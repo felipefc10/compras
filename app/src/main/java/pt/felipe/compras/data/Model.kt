@@ -1,0 +1,138 @@
+package pt.felipe.compras.data
+
+/** A supermarket. `online` = prices can be fetched automatically. */
+data class Market(
+    val id: String,
+    val name: String,
+    val short: String,
+    val color: Long,
+    val online: Boolean,
+)
+
+/** One product as listed by a store (search result or a chosen product). */
+data class Product(
+    val id: String,
+    val name: String,
+    val brand: String = "",
+    val size: String = "",
+    val price: Double? = null,
+    val promo: Boolean = false,
+    val unitPrice: Double? = null,
+    val unit: String? = null,
+    val url: String = "",
+    val image: String = "",
+    val available: Boolean = true,
+    /** Pack size in kg/L/un, derived once so €/unit can be recomputed when the price changes. */
+    val qty: Double? = null,
+)
+
+enum class Mode { PICK, CHEAPEST }
+
+/** What the item means at one market: chosen products, or "the cheapest for a term", plus a manual price. */
+data class MarketEntry(
+    val mode: Mode = Mode.PICK,
+    val picks: List<Product> = emptyList(),
+    val term: String = "",
+    val filter: String = "",
+    val best: Product? = null,
+    val manual: Double? = null,
+    val checkedAt: Long = 0,
+)
+
+data class Item(
+    val id: String,
+    val name: String,
+    val nameKey: String,
+    val category: String = "Outros",
+    val note: String = "",
+    val qty: String = "",
+    val markets: List<String> = emptyList(),
+    val preferred: String? = null,
+    val products: Map<String, MarketEntry> = emptyMap(),
+    val onList: Boolean = false,
+    val inCart: Boolean = false,
+    val cartAt: Long = 0,
+    val addedAt: Long = 0,
+    val lastBought: Long = 0,
+    val updatedAt: Long = 0,
+)
+
+data class ListMeta(
+    val name: String = "Lista de compras",
+    val markets: List<Market> = Seed.MARKETS,
+)
+
+/* ---------- Firestore map conversion (schema shared with the database) ---------- */
+
+private fun Any?.dbl(): Double? = (this as? Number)?.toDouble()
+private fun Any?.lng(): Long = (this as? Number)?.toLong() ?: 0L
+private fun Any?.str(): String = this as? String ?: ""
+private fun Any?.bool(): Boolean = this as? Boolean ?: false
+
+fun Product.toMap(): Map<String, Any?> = mapOf(
+    "id" to id, "name" to name, "brand" to brand, "size" to size, "price" to price, "promo" to promo,
+    "unitPrice" to unitPrice, "unit" to unit, "url" to url, "image" to image, "available" to available, "qty" to qty,
+)
+
+fun productFrom(m: Map<*, *>): Product = Product(
+    id = m["id"].str(), name = m["name"].str(), brand = m["brand"].str(), size = m["size"].str(),
+    price = m["price"].dbl(), promo = m["promo"].bool(), unitPrice = m["unitPrice"].dbl(),
+    unit = m["unit"] as? String, url = m["url"].str(), image = m["image"].str(),
+    available = (m["available"] as? Boolean) ?: true, qty = m["qty"].dbl(),
+)
+
+fun MarketEntry.toMap(): Map<String, Any?> = mapOf(
+    "mode" to if (mode == Mode.CHEAPEST) "cheapest" else "pick",
+    "picks" to picks.map { it.toMap() }, "term" to term, "filter" to filter,
+    "best" to best?.toMap(), "manual" to manual, "checkedAt" to checkedAt,
+)
+
+fun entryFrom(m: Map<*, *>): MarketEntry = MarketEntry(
+    mode = if (m["mode"] == "cheapest") Mode.CHEAPEST else Mode.PICK,
+    picks = (m["picks"] as? List<*>)?.mapNotNull { (it as? Map<*, *>)?.let(::productFrom) } ?: emptyList(),
+    term = m["term"].str(), filter = m["filter"].str(),
+    best = (m["best"] as? Map<*, *>)?.let(::productFrom),
+    manual = m["manual"].dbl(), checkedAt = m["checkedAt"].lng(),
+)
+
+fun Item.toMap(): Map<String, Any?> = mapOf(
+    "name" to name, "nameKey" to nameKey, "category" to category, "note" to note, "qty" to qty,
+    "markets" to markets, "preferred" to preferred,
+    "products" to products.mapValues { it.value.toMap() },
+    "onList" to onList, "inCart" to inCart, "cartAt" to cartAt, "addedAt" to addedAt,
+    "lastBought" to lastBought, "updatedAt" to updatedAt,
+)
+
+fun itemFrom(id: String, m: Map<String, Any?>): Item = Item(
+    id = id, name = m["name"].str(), nameKey = m["nameKey"].str().ifEmpty { nameKey(m["name"].str()) },
+    category = m["category"].str().ifEmpty { "Outros" }, note = m["note"].str(), qty = m["qty"].str(),
+    markets = (m["markets"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
+    preferred = m["preferred"] as? String,
+    products = (m["products"] as? Map<*, *>)?.entries
+        ?.mapNotNull { (k, v) -> if (k is String && v is Map<*, *>) k to entryFrom(v) else null }?.toMap() ?: emptyMap(),
+    onList = m["onList"].bool(), inCart = m["inCart"].bool(), cartAt = m["cartAt"].lng(),
+    addedAt = m["addedAt"].lng(), lastBought = m["lastBought"].lng(), updatedAt = m["updatedAt"].lng(),
+)
+
+fun Market.toMap(): Map<String, Any?> =
+    mapOf("id" to id, "name" to name, "short" to short, "color" to String.format("#%06X", color and 0xFFFFFF), "online" to online)
+
+fun marketFrom(m: Map<*, *>): Market? {
+    val id = m["id"] as? String ?: return null
+    val hex = (m["color"] as? String)?.removePrefix("#")?.toLongOrNull(16) ?: 0x3A4A5C
+    return Market(id, m["name"].str(), m["short"].str(), 0xFF000000 or hex, m["online"].bool())
+}
+
+fun metaFrom(m: Map<String, Any?>?): ListMeta {
+    if (m == null) return ListMeta()
+    val markets = (m["markets"] as? List<*>)?.mapNotNull { (it as? Map<*, *>)?.let(::marketFrom) }
+    return ListMeta(name = m["name"].str().ifEmpty { "Lista de compras" }, markets = markets ?: Seed.MARKETS)
+}
+
+/** Lower-case, accents removed, punctuation to spaces: "  Açúcar " == "acucar". */
+fun nameKey(name: String): String =
+    java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFD)
+        .replace(Regex("\\p{Mn}+"), "")
+        .lowercase()
+        .replace(Regex("[^a-z0-9]+"), " ")
+        .trim()
