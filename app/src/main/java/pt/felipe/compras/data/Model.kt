@@ -71,6 +71,8 @@ data class Item(
     val autoAdded: Boolean = false,
     /** Taken off the list by hand while low: don't re-add until the count changes. */
     val snoozed: Boolean = false,
+    /** Barcodes linked to this item at home (any brand), besides those of the products chosen per market. */
+    val eans: List<String> = emptyList(),
 )
 
 data class ListMeta(
@@ -118,7 +120,7 @@ fun Item.toMap(): Map<String, Any?> = mapOf(
     "onList" to onList, "inCart" to inCart, "cartAt" to cartAt, "addedAt" to addedAt,
     "lastBought" to lastBought, "updatedAt" to updatedAt,
     "stock" to stock, "minStock" to minStock, "buyTo" to buyTo, "place" to place, "cartQty" to cartQty,
-    "autoAdded" to autoAdded, "snoozed" to snoozed,
+    "autoAdded" to autoAdded, "snoozed" to snoozed, "eans" to eans,
 )
 
 fun itemFrom(id: String, m: Map<String, Any?>): Item = Item(
@@ -132,6 +134,7 @@ fun itemFrom(id: String, m: Map<String, Any?>): Item = Item(
     addedAt = m["addedAt"].lng(), lastBought = m["lastBought"].lng(), updatedAt = m["updatedAt"].lng(),
     stock = (m["stock"] as? Number)?.toInt()?.coerceAtLeast(0), minStock = m["minStock"].lng().toInt(), buyTo = m["buyTo"].lng().toInt(),
     place = m["place"].str(), cartQty = m["cartQty"].lng().toInt(), autoAdded = m["autoAdded"].bool(), snoozed = m["snoozed"].bool(),
+    eans = (m["eans"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
 )
 
 fun Market.toMap(): Map<String, Any?> =

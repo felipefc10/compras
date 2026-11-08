@@ -238,6 +238,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return newId
     }
 
+    /* ---------- scanning at home ---------- */
+
+    /** The item a barcode is linked to (by market product or home link), else what the shops say it is. */
+    suspend fun lookupHome(ean: String): Pair<Item?, Product?> {
+        val hit = pt.felipe.compras.logic.findByEan(items(), ean, null)?.first
+        if (hit != null) return hit to null
+        val store = _view.value?.takeIf { it in Stores.BARCODE } ?: "continente"
+        return null to runCatching { stores.byBarcode(store, ean) }.getOrNull()
+    }
+
+    fun linkEan(item: Item, ean: String) {
+        if (ean.isNotBlank() && ean !in item.eans) patch(item.id, mapOf("eans" to item.eans + ean))
+    }
+
+    /** Gastei / Arrumei / Lista from a scan at home. Counts are increments; an untracked item starts being tracked. */
+    fun homeAction(item: Item, action: pt.felipe.compras.logic.HomeAction, n: Int = 1) {
+        when (action) {
+            pt.felipe.compras.logic.HomeAction.USED -> if ((item.stock ?: 0) >= n) adjustStock(item, -n)
+            pt.felipe.compras.logic.HomeAction.STORED -> adjustStock(item.copy(stock = item.stock ?: 0), n)
+            pt.felipe.compras.logic.HomeAction.TO_LIST -> if (!item.onList) add(item.name, item) else say("${item.name} já está na lista")
+        }
+    }
+
+    /** +1 without a toast, for continuous put-away scanning. */
+    fun storeQuietly(itemId: String, n: Int = 1) =
+        patch(itemId, mapOf("stock" to FieldValue.increment(n.toLong()), "snoozed" to false))
+
+    /** Creates an item at home from a scanned product that matched nothing. Returns its id. */
+    fun createFromScan(name: String, ean: String): String {
+        val now = System.currentTimeMillis()
+        val newId = "i-${now.toString(36)}-${(1000..9999).random()}"
+        val clean = name.trim().replaceFirstChar { it.uppercase() }
+        repo.save(id, Item(
+            id = newId, name = clean, nameKey = nameKey(clean), category = pt.felipe.compras.logic.guessCategory(clean, items()),
+            stock = 0, eans = listOf(ean), addedAt = now,
+        ))
+        return newId
+    }
+
     /** Creates an item from the new-item sheet, with the product chosen there (nothing is created before). Returns its id. */
     fun createItem(
         name: String, category: String, choice: Choice, at: Market?, results: List<Product>,

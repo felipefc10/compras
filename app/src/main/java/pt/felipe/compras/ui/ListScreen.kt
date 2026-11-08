@@ -115,6 +115,11 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     val tab by vm.tab.collectAsState()
     var newItem by rememberSaveable { mutableStateOf<String?>(null) }
     var newStock by rememberSaveable { mutableStateOf(false) }
+    // Scanning at home: one scan -> Gastei/Arrumei/Lista; put-away -> camera stays open; unknown codes -> link sheet(s).
+    var homeScanning by rememberSaveable { mutableStateOf(false) }
+    var putAway by rememberSaveable { mutableStateOf(false) }
+    var homeHit by remember { mutableStateOf<Item?>(null) }
+    var linkQueue by remember { mutableStateOf<List<Triple<String, Int, Boolean>>>(emptyList()) } // barcode, packs, from put-away
     val focusMgr = LocalFocusManager.current
     val keyboardCtl = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val onNew: (String, Boolean) -> Unit = { name, stock -> keyboardCtl?.hide(); focusMgr.clearFocus(); newItem = name; newStock = stock }
@@ -137,9 +142,9 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
                         AppViewModel.TAB_BOTH -> Row(Modifier.fillMaxSize()) {
                             ListPane(vm, snap, market, Modifier.weight(1f), false, tick, onOpen = open, onSettings = { settings = true }, onScan = { scanning = true }, onNew = onNew)
                             Box(Modifier.fillMaxHeight().width(1.dp).background(p.line))
-                            CasaPane(vm, snap, Modifier.weight(1f), false, onOpen = open, onNew = onNew)
+                            CasaPane(vm, snap, Modifier.weight(1f), false, onOpen = open, onNew = onNew, onScan = { homeScanning = true }, onPutAway = { putAway = true })
                         }
-                        AppViewModel.TAB_CASA -> CasaPane(vm, snap, Modifier.fillMaxSize(), false, onOpen = open, onNew = onNew)
+                        AppViewModel.TAB_CASA -> CasaPane(vm, snap, Modifier.fillMaxSize(), false, onOpen = open, onNew = onNew, onScan = { homeScanning = true }, onPutAway = { putAway = true })
                         else -> ListPane(vm, snap, market, Modifier.fillMaxSize(), false, tick, onOpen = open, onSettings = { settings = true }, onScan = { scanning = true }, onNew = onNew)
                     }
                 }
@@ -183,6 +188,29 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     })
     scanned?.let { r -> ScanLinkSheet(vm, r.ean, r.product, snap.items, market, onClose = { scanned = null }) }
     finished?.let { FinishedSheet(vm, it, market) }
+    if (homeScanning) BarcodeScanner(title = "Em casa: lê o código", onClose = { homeScanning = false }, onResult = { ean ->
+        homeScanning = false
+        scope.launch {
+            val (item, _) = vm.lookupHome(ean)
+            if (item != null) homeHit = item else linkQueue = listOf(Triple(ean, 1, false))
+        }
+    })
+    if (putAway) PutAwayScanner(vm, snap.items) { unknown ->
+        putAway = false
+        linkQueue = unknown.map { (ean, n) -> Triple(ean, n, true) }
+    }
+    linkQueue.firstOrNull()?.let { (ean, n, fromPutAway) ->
+        LinkHomeSheet(vm, ean, n, snap.items) { item ->
+            linkQueue = linkQueue.drop(1)
+            if (item != null) {
+                if (fromPutAway) { vm.storeQuietly(item.id, n); vm.say("${item.name}: +$n em casa") }
+                else homeHit = item
+            }
+        }
+    }
+    homeHit?.let { hit ->
+        HomeScanSheet(vm, snap.items.firstOrNull { it.id == hit.id } ?: hit, null) { homeHit = null }
+    }
     newItem?.let { name ->
         NewItemSheet(vm, name, snap.items, markets, market, forStock = newStock) { newItem = null }
     }
