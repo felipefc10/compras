@@ -291,21 +291,23 @@ private fun ChooseItemDialog(text: String, items: List<Item>, onCreate: (String)
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun StoreAccountWeb(start: String, title: String, onText: (List<String>) -> Unit, onClose: () -> Unit) {
+/** [onText] returns a message to show when the page isn't a receipt (null = accepted). */
+fun StoreAccountWeb(start: String, title: String, onText: (List<String>) -> String?, onClose: () -> Unit) {
     val p = LocalPalette.current
     var web by remember { mutableStateOf<WebView?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
     BackHandler { if (web?.canGoBack() == true) web?.goBack() else onClose() }
     Column(Modifier.fillMaxSize().zIndex(10f).background(p.surface).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, contentDescription = "Fechar", tint = p.ink) }
             Column(Modifier.weight(1f)) {
                 Text(title, color = p.ink, fontWeight = FontWeight.Bold)
-                Text("Entra na tua conta e abre a fatura da compra", color = p.muted, fontSize = 12.sp)
+                Text(problem ?: "Entra na tua conta e abre a fatura da compra", color = if (problem != null) p.warn else p.muted, fontSize = 12.sp, fontWeight = if (problem != null) FontWeight.Bold else FontWeight.Normal)
             }
             PrimaryButton("Importar", small = true) {
                 web?.evaluateJavascript("(function(){return document.body.innerText})()") { raw ->
                     val txt = runCatching { kotlinx.serialization.json.Json.decodeFromString<String>(raw) }.getOrDefault("")
-                    onText(txt.lines())
+                    problem = onText(txt.lines())
                 }
             }
             Spacer(Modifier.width(8.dp))

@@ -206,8 +206,8 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     )
     if (storeWeb) StoreAccountWeb("https://www.continente.pt/", "Conta Continente", onText = { rows ->
         val r = pt.felipe.compras.logic.parseReceipt(rows)
-        if (!pt.felipe.compras.logic.looksLikeReceipt(rows, r)) vm.say("Esta página não parece uma fatura. Abre a fatura da compra e toca outra vez em Importar.")
-        else { storeWeb = false; receiptRows = rows; receiptImage = null; receiptFrom = "continente-web"; receipt = if (r.store == null) r.copy(store = "continente") else r }
+        if (!pt.felipe.compras.logic.looksLikeReceipt(rows, r)) "Esta página não é uma fatura. Abre a fatura e toca em Importar."
+        else { storeWeb = false; receiptRows = rows; receiptImage = null; receiptFrom = "continente-web"; receipt = if (r.store == null) r.copy(store = "continente") else r; null }
     }, onClose = { storeWeb = false })
     receipt?.let { r ->
         ReceiptReviewSheet(vm, r, snap.items, markets) { applied ->
