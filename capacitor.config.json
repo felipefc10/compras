@@ -1,0 +1,13 @@
+{
+  "appId": "pt.felipe.compras",
+  "appName": "Compras",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#F2F4F6"
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}
