@@ -1,0 +1,78 @@
+package pt.felipe.compras
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import pt.felipe.compras.data.Item
+import pt.felipe.compras.data.nameKey
+import pt.felipe.compras.logic.Match
+import pt.felipe.compras.logic.matchReceipt
+import pt.felipe.compras.logic.parseReceipt
+
+class ReceiptTest {
+    private val continente = """
+        MODELO CONTINENTE HIPERMERCADOS SA
+        Continente Bom Dia Lisboa
+        NIF 502011475
+        (C) LEITE MIMOSA MG 1L          0,89
+        2 X 0,89                        1,78
+        (A) IOG NAT CONT 4X125G         1,49
+        KETCHUP HEINZ TD 550G           3,48
+        Desconto Cartao                -0,50
+        0,512 kg X 1,99 EUR/kg BANANA   1,02
+        SUBTOTAL                        6,77
+        TOTAL A PAGAR                   6,77
+        MULTIBANCO                      6,77
+        IVA 6%    0,38
+    """.trimIndent().lines()
+
+    @Test fun `continente receipt lines, quantities, weights and discounts`() {
+        val r = parseReceipt(continente)
+        assertEquals("continente", r.store)
+        assertEquals(6.77, r.total!!, 0.001)
+        assertEquals(listOf("LEITE MIMOSA MG 1L", "IOG NAT CONT 4X125G", "KETCHUP HEINZ TD 550G", "BANANA"), r.lines.map { it.text })
+        val leite = r.lines[0]
+        assertEquals(2, leite.qty); assertEquals(1.78, leite.price, 0.001); assertEquals(0.89, leite.unitPrice, 0.001)
+        assertEquals(2.98, r.lines[2].price, 0.001) // 3,48 - 0,50
+        assertEquals(1, r.lines[3].qty); assertEquals(1.02, r.lines[3].price, 0.001)
+    }
+
+    @Test fun `pingo doce style with vat letter after the price and quantity row first`() {
+        val r = parseReceipt("""
+            PINGO DOCE - DISTRIBUICAO ALIMENTAR
+            3 X 0,65
+            AGUA LUSO 1,5L              1,95 B
+            PAO FORMA S/CODEA           1,39 A
+            TOTAL                       3,34
+        """.trimIndent().lines())
+        assertEquals("pingodoce", r.store)
+        assertEquals(listOf(3, 1), r.lines.map { it.qty })
+        assertEquals("AGUA LUSO 1,5L", r.lines[0].text)
+        assertEquals(0.65, r.lines[0].unitPrice, 0.001)
+    }
+
+    @Test fun `unknown layout without a store still yields lines`() {
+        val r = parseReceipt(listOf("Arroz agulha 1kg 1,19", "random text", "Total 1,19"))
+        assertNull(r.store)
+        assertEquals(1, r.lines.size)
+        assertEquals("Arroz agulha 1kg", r.lines[0].text)
+    }
+
+    private fun item(name: String, aliases: List<String> = emptyList()) = Item("id-$name", name, nameKey(name), aliases = aliases)
+
+    @Test fun `learned names match exactly, abbreviations are guessed, the rest is unknown`() {
+        val items = listOf(item("Leite"), item("Iogurte natural"), item("Ketchup", aliases = listOf(nameKey("KETCHUP HEINZ TD 550G"))), item("Chocolate"))
+        val m = matchReceipt(parseReceipt(continente), items)
+        assertEquals(Match.GUESS, m[0].how); assertEquals("Leite", m[0].item!!.name)
+        assertEquals("Iogurte natural", m[1].item!!.name)
+        assertEquals(Match.LEARNED, m[2].how)
+        assertEquals(Match.NONE, m[3].how) // banana: nothing similar
+    }
+
+    @Test fun `ocr spacing inside prices is tolerated`() {
+        val r = parseReceipt(listOf("MODELO CONTINENTE", "(C) LEITE MIMO SA MG 1L  0, 89", "2 X 0, 89  1,78", "TOTAL A PAGAR  1,78"))
+        assertEquals(1, r.lines.size)
+        assertEquals(2, r.lines[0].qty)
+        assertEquals(1.78, r.lines[0].price, 0.001)
+    }
+}
