@@ -1,0 +1,118 @@
+package pt.felipe.compras.logic
+
+import pt.felipe.compras.data.Item
+import pt.felipe.compras.data.nameKey
+import kotlin.math.round
+
+/** One product line on a receipt. [qty] = packs (weighed items count as 1). [price] = line total. */
+data class ReceiptLine(val text: String, val qty: Int, val price: Double, val unitPrice: Double)
+
+data class Receipt(val store: String?, val total: Double?, val lines: List<ReceiptLine>)
+
+private val PRICE_END = Regex("""(-?\d{1,4}[.,]\d{2})\s*(?:€|EUR)?\s*[A-Z]?\s*%?\s*$""")
+private val QTY = Regex("""^\s*(\d+(?:[.,]\d+)?)\s*(un|uni|kg|g)?\s*[xX×*]\s*(\d{1,4}[.,]\d{2})""", RegexOption.IGNORE_CASE)
+private val SKIP = listOf(
+    "total", "subtotal", "iva", "multibanco", "mb way", "numerario", "troco", "nif", "contribuinte", "atcud", "fatura",
+    "factura", "talao", "cartao", "saldo", "acumulado", "pagamento", "visa", "mastercard", "obrigado", "taxa", "base",
+    "data", "hora", "operador", "caixa", "loja", "morada", "tel", "www", "processado", "documento", "original",
+    "a transportar", "transporte", "artigos", "n.º", "vale", "cupao", "cupoes",
+)
+private val DISCOUNT = listOf("desconto", "poupanca", "promocao", "oferta", "desc.")
+private val STORES = listOf(
+    "continente" to listOf("continente", "modelo continente", "sonae"),
+    "pingodoce" to listOf("pingo doce", "pingodoce"),
+    "auchan" to listOf("auchan", "jumbo"),
+    "mercadona" to listOf("mercadona"),
+    "intermarche" to listOf("intermarche", "itmp"),
+    "wells" to listOf("wells"),
+    "lidl" to listOf("lidl"),
+    "aldi" to listOf("aldi"),
+)
+
+private fun num(s: String) = s.replace(',', '.').toDouble()
+private fun r2(d: Double) = round(d * 100) / 100
+
+/**
+ * Reads receipt text (one printed row per line, as OCR or a web page gives it) into product lines.
+ * Handles "2 X 0,89" quantity rows, weighed items, discounts (applied to the line above) and skips
+ * totals, taxes and payment rows.
+ */
+fun parseReceipt(rows: List<String>): Receipt {
+    val clean = rows.map {
+        it.replace('\t', ' ')
+            .replace(Regex("""(\d)\s*([.,])\s+(\d{2})(?!\d)"""), "$1$2$3") // OCR reads "0,89" as "0, 89"
+            .replace(Regex("\\s{2,}"), "  ").trim()
+    }.filter { it.isNotEmpty() }
+    val head = clean.take(8).joinToString(" ").let(::nameKey)
+    val store = STORES.firstOrNull { (_, keys) -> keys.any { head.contains(it) } }?.first
+    var total: Double? = null
+    val out = mutableListOf<ReceiptLine>()
+    var pendingQty: Pair<Int, Double>? = null // a quantity row printed above its product
+
+    for (row in clean) {
+        val k = nameKey(row)
+        val price = PRICE_END.find(row)?.groupValues?.get(1)?.let(::num)
+        if (k.startsWith("total") || k.contains(" total ") || k.startsWith("a pagar")) { if (price != null && total == null) total = price; continue }
+        if (price != null && (price < 0 || DISCOUNT.any { k.startsWith(it) })) {
+            val last = out.lastOrNull() ?: continue
+            val p = r2(last.price - kotlin.math.abs(price))
+            out[out.lastIndex] = last.copy(price = p, unitPrice = r2(p / last.qty))
+            continue
+        }
+        if (SKIP.any { k.startsWith(it) || k.contains(" $it ") }) continue
+
+        val q = QTY.find(row)
+        if (q != null) {
+            val unit = q.groupValues[2].lowercase()
+            val n = num(q.groupValues[1])
+            val packs = if (unit == "kg" || unit == "g" || n % 1.0 != 0.0) 1 else n.toInt().coerceIn(1, 99)
+            val name = row.substring(q.range.last + 1).let { PRICE_END.replace(it, "") }.replace(Regex("(?i)eur(/kg)?"), "").trim()
+            // A price at the end only counts as the line total if it comes after "N x unit".
+            val endPrice = PRICE_END.find(row)?.takeIf { it.range.first > q.range.last }?.groupValues?.get(1)?.let(::num)
+            val lineTotal = endPrice ?: r2(n * num(q.groupValues[3]))
+            if (name.count(Char::isLetter) >= 3) { out += ReceiptLine(name.trim(), packs, lineTotal, r2(lineTotal / packs)); continue }
+            // Quantity row on its own: belongs to the product above (common), or the one below.
+            val last = out.lastOrNull()
+            if (last != null && pendingQty == null && (last.qty == 1)) out[out.lastIndex] = last.copy(qty = packs, price = lineTotal, unitPrice = r2(lineTotal / packs))
+            else pendingQty = packs to lineTotal
+            continue
+        }
+        if (price == null) continue
+        var name = PRICE_END.replace(row, "").trim()
+        name = name.replace(Regex("""^\(?[A-Z]\)\s*"""), "").replace(Regex("""\s+[A-Z]$"""), "").trim()
+        if (name.count(Char::isLetter) < 3) continue
+        val packs = pendingQty?.first ?: 1
+        val lineTotal = price
+        pendingQty = null
+        out += ReceiptLine(name, packs, lineTotal, r2(lineTotal / packs))
+    }
+    return Receipt(store, total, out)
+}
+
+/** How a receipt line was matched to an item. */
+enum class Match { LEARNED, GUESS, NONE }
+
+data class Matched(val line: ReceiptLine, val item: Item?, val how: Match)
+
+/** Learned receipt names first (exact), then the item sharing the most words; otherwise unknown. */
+fun matchReceipt(r: Receipt, items: List<Item>): List<Matched> = r.lines.map { line ->
+    val key = nameKey(line.text)
+    items.firstOrNull { key in it.aliases }?.let { return@map Matched(line, it, Match.LEARNED) }
+    val words = key.split(" ").filter { it.length >= 3 && it.any(Char::isLetter) }.toSet()
+    val best = items.map { it to score(it, words) }.filter { it.second > 0 }.maxByOrNull { it.second }
+    if (best != null && best.second >= 1.0) Matched(line, best.first, Match.GUESS) else Matched(line, null, Match.NONE)
+}
+
+private fun score(item: Item, words: Set<String>): Double {
+    val own = (item.nameKey.split(" ") + item.products.values.flatMap { e -> e.picks.flatMap { nameKey(it.name).split(" ") } })
+        .filter { it.length >= 3 }.toSet()
+    var s = 0.0
+    for (w in words) for (o in own) {
+        if (w == o) { s += 1.0; break }
+        // Receipts abbreviate: "IOG" ~ "iogurte", "LEIT" ~ "leite".
+        if (w.length >= 3 && o.startsWith(w)) { s += 0.75; break }
+    }
+    // The item's own first word must be there, or the guess is too loose ("leite" in "chocolate de leite").
+    val first = item.nameKey.split(" ").first()
+    return if (words.any { it == first || (it.length >= 3 && first.startsWith(it)) }) s else s * 0.4
+}

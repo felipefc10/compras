@@ -67,7 +67,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         _listId.value?.let(::open)
-        viewModelScope.launch { _update.value = pt.felipe.compras.data.Updater.check(pt.felipe.compras.BuildConfig.VERSION_CODE) }
     }
 
     /* ---------- app updates (GitHub releases) ---------- */
@@ -77,6 +76,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _updating = MutableStateFlow<Float?>(null)
     /** Download progress 0..1 while updating, else null. */
     val updating: StateFlow<Float?> = _updating.asStateFlow()
+    // After the update state above exists (init blocks run in order with the properties).
+    init { checkUpdate() }
 
     fun checkUpdate(manual: Boolean = false) = viewModelScope.launch {
         val r = pt.felipe.compras.data.Updater.check(pt.felipe.compras.BuildConfig.VERSION_CODE)
@@ -179,7 +180,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val lines = restock(cart)
         repo.patchMany(id, lines.map { r ->
             r.item.id to buildMap {
-                put("onList", false); put("inCart", false); put("lastBought", now); put("cartQty", 0)
+                put("onList", false); put("inCart", false); put("lastBought", now); put("cartQty", 0); put("lastBoughtQty", r.bought)
                 put("autoAdded", false); put("snoozed", false)
                 if (r.item.stock != null) put("stock", FieldValue.increment(r.bought.toLong()))
             }
@@ -220,7 +221,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun adjustStock(item: Item, delta: Int) {
         val cur = item.stock ?: 0
         if (cur + delta < 0) return
-        patch(item.id, mapOf("stock" to FieldValue.increment(delta.toLong()), "snoozed" to false))
+        val fields = mutableMapOf<String, Any?>("stock" to FieldValue.increment(delta.toLong()), "snoozed" to false)
+        if (delta < 0) fields["used"] = (item.used + List(-delta) { System.currentTimeMillis() }).takeLast(40)
+        patch(item.id, fields)
         val after = cur + delta
         val low = item.minStock > 0 && after < item.minStock && !item.onList
         say("${item.name}: $after em casa" + if (low) " · vai para a lista" else "") {
@@ -308,6 +311,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return newId
     }
 
+    /** A new item named from a receipt line (not on the list). Returns its id. */
+    fun createFromReceipt(name: String): String {
+        val now = System.currentTimeMillis()
+        val newId = "i-${now.toString(36)}-${(1000..9999).random()}"
+        val clean = name.trim().replaceFirstChar { it.uppercase() }
+        repo.save(id, Item(id = newId, name = clean, nameKey = nameKey(clean), category = pt.felipe.compras.logic.guessCategory(clean, items()), addedAt = now))
+        return newId
+    }
+
     /** Creates an item from the new-item sheet, with the product chosen there (nothing is created before). Returns its id. */
     fun createItem(
         name: String, category: String, choice: Choice, at: Market?, results: List<Product>,
@@ -381,6 +393,52 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             cur.copy(mode = Mode.PICK, picks = cur.picks.filter { it.id != p.id && (p.ean.isBlank() || it.ean != p.ean) } + p, checkedAt = System.currentTimeMillis())
         }
         setEntry(item, marketId, entry)
+        recordPrice(itemId, marketId, product?.price ?: price)
+    }
+
+    /** Adds a price observation to the item's history (only when it changed). */
+    fun recordPrice(itemId: String, marketId: String, price: Double) {
+        val item = item(itemId) ?: return
+        val h = pt.felipe.compras.logic.withPrice(item.history, marketId, price, System.currentTimeMillis())
+        if (h !== item.history) patch(itemId, mapOf("history" to h.map { mapOf("m" to it.market, "t" to it.at, "p" to it.price) }))
+    }
+
+    fun setExpiry(item: Item, at: Long) = patch(item.id, mapOf("expiry" to at))
+
+    /** One receipt line the user confirmed: which item, how many packs, and the price paid per pack. */
+    data class ReceiptApply(val text: String, val itemId: String, val qty: Int, val unitPrice: Double)
+
+    /**
+     * Applies a reviewed receipt: learns each line's name, adds packs at home (only what "Terminar compras"
+     * didn't already add today), takes bought items off the list, and records the prices paid.
+     */
+    fun applyReceipt(marketId: String?, rows: List<ReceiptApply>) {
+        val now = System.currentTimeMillis()
+        val byItem = rows.groupBy { it.itemId }
+        val patches = byItem.mapNotNull { (iid, rs) ->
+            val item = item(iid) ?: return@mapNotNull null
+            val qty = rs.sumOf { it.qty }
+            val already = if (now - item.lastBought < 24 * 3600_000L) item.lastBoughtQty else 0
+            val f = mutableMapOf<String, Any?>(
+                "aliases" to (item.aliases + rs.map { nameKey(it.text) }).distinct().takeLast(20),
+                "lastBought" to now, "lastBoughtQty" to qty,
+            )
+            if (item.stock != null && qty != already) f["stock"] = FieldValue.increment((qty - already).toLong())
+            if (item.onList) { f["onList"] = false; f["inCart"] = false; f["cartQty"] = 0; f["autoAdded"] = false }
+            if (marketId != null) {
+                val h = pt.felipe.compras.logic.withPrice(item.history, marketId, rs.last().unitPrice, now)
+                f["history"] = h.map { mapOf("m" to it.market, "t" to it.at, "p" to it.price) }
+                // Where prices can't be fetched, the receipt is the price.
+                if (marketId !in Stores.ONLINE) {
+                    val cur = item.products[marketId] ?: MarketEntry()
+                    f["products"] = (item.products + (marketId to cur.copy(manual = rs.last().unitPrice))).mapValues { it.value.toMap() }
+                    if (marketId !in item.markets) f["markets"] = item.markets + marketId
+                }
+            }
+            iid to f
+        }
+        if (patches.isNotEmpty()) repo.patchMany(id, patches)
+        say(if (rows.size == 1) "1 linha do talão aplicada" else "${rows.size} linhas do talão aplicadas")
     }
 
     sealed interface ScanResult {
@@ -447,7 +505,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                 val cur = item(it.id) ?: return@withPermit
                                 val entry = cur.products[m] ?: return@withPermit
                                 val fresh = refreshEntry(entry, m, stores)
-                                if (fresh.checkedAt != entry.checkedAt) item(it.id)?.let { now -> setEntry(now, m, fresh) }
+                                if (fresh.checkedAt != entry.checkedAt) item(it.id)?.let { now ->
+                                    setEntry(now, m, fresh)
+                                    pt.felipe.compras.logic.priceAt(now.copy(products = now.products + (m to fresh)), m)?.let { pr -> recordPrice(it.id, m, pr.price) }
+                                }
                             }
                         } finally {
                             delay(60_000)

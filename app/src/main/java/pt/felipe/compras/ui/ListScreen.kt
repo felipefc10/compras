@@ -118,6 +118,14 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     // Scanning at home: one scan -> Gastei/Arrumei/Lista; put-away -> camera stays open; unknown codes -> link sheet(s).
     var homeScanning by rememberSaveable { mutableStateOf(false) }
     var putAway by rememberSaveable { mutableStateOf(false) }
+    // Receipts: choose a source, read it, review, apply.
+    var receiptSource by rememberSaveable { mutableStateOf(false) }
+    var storeWeb by rememberSaveable { mutableStateOf(false) }
+    var receipt by remember { mutableStateOf<pt.felipe.compras.logic.Receipt?>(null) }
+    val receiptInput = rememberReceiptInput(
+        onText = { rows -> receipt = pt.felipe.compras.logic.parseReceipt(rows) },
+        onError = { vm.say(it) },
+    )
     var homeHit by remember { mutableStateOf<Item?>(null) }
     var linkQueue by remember { mutableStateOf<List<Triple<String, Int, Boolean>>>(emptyList()) } // barcode, packs, from put-away
     val focusMgr = LocalFocusManager.current
@@ -142,9 +150,9 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
                         AppViewModel.TAB_BOTH -> Row(Modifier.fillMaxSize()) {
                             ListPane(vm, snap, market, Modifier.weight(1f), false, tick, onOpen = open, onSettings = { settings = true }, onScan = { scanning = true }, onNew = onNew)
                             Box(Modifier.fillMaxHeight().width(1.dp).background(p.line))
-                            CasaPane(vm, snap, Modifier.weight(1f), false, onOpen = open, onNew = onNew, onScan = { homeScanning = true }, onPutAway = { putAway = true })
+                            CasaPane(vm, snap, Modifier.weight(1f), false, onOpen = open, onNew = onNew, onScan = { homeScanning = true }, onPutAway = { putAway = true }, onReceipt = { receiptSource = true })
                         }
-                        AppViewModel.TAB_CASA -> CasaPane(vm, snap, Modifier.fillMaxSize(), false, onOpen = open, onNew = onNew, onScan = { homeScanning = true }, onPutAway = { putAway = true })
+                        AppViewModel.TAB_CASA -> CasaPane(vm, snap, Modifier.fillMaxSize(), false, onOpen = open, onNew = onNew, onScan = { homeScanning = true }, onPutAway = { putAway = true }, onReceipt = { receiptSource = true })
                         else -> ListPane(vm, snap, market, Modifier.fillMaxSize(), false, tick, onOpen = open, onSettings = { settings = true }, onScan = { scanning = true }, onNew = onNew)
                     }
                 }
@@ -187,7 +195,19 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
         }
     })
     scanned?.let { r -> ScanLinkSheet(vm, r.ean, r.product, snap.items, market, onClose = { scanned = null }) }
-    finished?.let { FinishedSheet(vm, it, market) }
+    finished?.let { FinishedSheet(vm, it, market, onReceipt = { vm.closeFinished(); receiptSource = true }) }
+    if (receiptSource) ReceiptSourceSheet(
+        onPhoto = { receiptSource = false; receiptInput.takePhoto() },
+        onImage = { receiptSource = false; receiptInput.pickImage() },
+        onContinente = { receiptSource = false; storeWeb = true },
+        onClose = { receiptSource = false },
+    )
+    if (storeWeb) StoreAccountWeb("https://www.continente.pt/", "Conta Continente", onText = { rows ->
+        val r = pt.felipe.compras.logic.parseReceipt(rows)
+        if (r.lines.isEmpty()) vm.say("Esta página não tem linhas de talão. Abre a fatura da compra e toca outra vez em Importar.")
+        else { storeWeb = false; receipt = if (r.store == null) r.copy(store = "continente") else r }
+    }, onClose = { storeWeb = false })
+    receipt?.let { r -> ReceiptReviewSheet(vm, r, snap.items, markets) { receipt = null } }
     if (homeScanning) BarcodeScanner(title = "Em casa: lê o código", onClose = { homeScanning = false }, onResult = { ean ->
         homeScanning = false
         scope.launch {

@@ -296,3 +296,49 @@ class PutAway(private val gapMs: Long = 1500) {
     fun unknownScan(ean: String) { unknown[ean] = (unknown[ean] ?: 0) + 1 }
     val total get() = known.values.sum() + unknown.values.sum()
 }
+
+/* ---------------- history, suggestions, expiry ---------------- */
+
+private const val DAY = 86_400_000L
+
+/** Price history with a new observation: kept only when the price changed for that market; last 60 points. */
+fun withPrice(history: List<pt.felipe.compras.data.PricePoint>, market: String, price: Double, now: Long): List<pt.felipe.compras.data.PricePoint> {
+    val last = history.lastOrNull { it.market == market }
+    if (last != null && kotlin.math.abs(last.price - price) < 0.005) return history
+    return (history + pt.felipe.compras.data.PricePoint(market, now, price)).takeLast(60)
+}
+
+/** Packs used per week from the use log, once there's at least a week of data and 3 uses. */
+fun usePerWeek(used: List<Long>, now: Long): Double? {
+    val recent = used.filter { now - it <= 56 * DAY }
+    if (recent.size < 3) return null
+    val span = (now - recent.min()).coerceAtLeast(7 * DAY)
+    return (recent.size - 1) * 7.0 * DAY / span // uses between the first and the last
+}
+
+/** Suggested (minimum, top-up): enough for about half a week, topping up to about a week and a half. */
+fun suggestStock(item: Item, now: Long): Pair<Int, Int>? {
+    val w = usePerWeek(item.used, now) ?: return null
+    val min = kotlin.math.ceil(w / 2).toInt().coerceAtLeast(1)
+    val to = kotlin.math.ceil(w * 1.5).toInt().coerceAtLeast(min + 1)
+    return min to to
+}
+
+/** Whole days until [expiry] (0 = today, negative = past), or null when there's no date. */
+fun daysLeft(expiry: Long, now: Long): Int? {
+    if (expiry <= 0) return null
+    val tz = java.util.TimeZone.getDefault()
+    fun day(t: Long) = Math.floorDiv(t + tz.getOffset(t), DAY)
+    return (day(expiry) - day(now)).toInt()
+}
+
+/** Tracked items with packs at home expiring within [within] days (or already past), soonest first. */
+fun expiring(items: List<Item>, now: Long, within: Int = 3): List<Item> =
+    items.filter { (it.stock ?: 0) > 0 && (daysLeft(it.expiry, now) ?: Int.MAX_VALUE) <= within }.sortedBy { it.expiry }
+
+fun expiryLabel(days: Int): String = when {
+    days < 0 -> "expirou"
+    days == 0 -> "expira hoje"
+    days == 1 -> "expira amanhã"
+    else -> "expira em $days dias"
+}

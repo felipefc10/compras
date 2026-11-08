@@ -30,6 +30,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -75,7 +77,7 @@ import pt.felipe.compras.logic.shelves
 @Composable
 fun CasaPane(
     vm: AppViewModel, snap: Snapshot, modifier: Modifier, navPad: Boolean, onOpen: (String) -> Unit, onNew: (String, Boolean) -> Unit,
-    onScan: () -> Unit, onPutAway: () -> Unit,
+    onScan: () -> Unit, onPutAway: () -> Unit, onReceipt: () -> Unit,
 ) {
     val p = LocalPalette.current
     val shelf = remember(snap.items) { shelves(snap.items) }
@@ -96,13 +98,9 @@ fun CasaPane(
                                 },
                                 color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp),
                             )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(top = 12.dp).height(44.dp).clip(RoundedCornerShape(12.dp)).border(1.5.dp, p.act, RoundedCornerShape(12.dp))
-                                    .clickable(role = Role.Button, onClick = onPutAway).padding(horizontal = 14.dp),
-                            ) {
-                                Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, tint = p.act, modifier = Modifier.size(20.dp))
-                                Text("Arrumar compras", color = p.act, fontWeight = FontWeight.Bold)
+                            Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlineAction(Icons.Rounded.QrCodeScanner, "Arrumar compras", onPutAway)
+                                OutlineAction(Icons.Rounded.ReceiptLong, "Ler talão", onReceipt)
                             }
                         }
                     }
@@ -279,7 +277,7 @@ private fun TrackBar(items: List<Item>, modifier: Modifier, navPad: Boolean, onS
 /** After "Terminar compras": what left the list and how the counts at home changed. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FinishedSheet(vm: AppViewModel, lines: List<Restock>, market: Market?) {
+fun FinishedSheet(vm: AppViewModel, lines: List<Restock>, market: Market?, onReceipt: () -> Unit) {
     val p = LocalPalette.current
     val total = remember(lines) { cartTotal(lines.map { it.item }, market?.id) }
     val tracked = lines.filter { it.after != null }
@@ -312,11 +310,27 @@ fun FinishedSheet(vm: AppViewModel, lines: List<Restock>, market: Market?) {
                 if (others == 1) "1 item saiu da lista (não é controlado em casa)." else "$others itens saíram da lista (não são controlados em casa).",
                 color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp),
             )
-            Spacer(Modifier.height(16.dp))
+            androidx.compose.material3.TextButton(onClick = onReceipt, modifier = Modifier.padding(top = 4.dp)) {
+                Text("Ler o talão para confirmar quantidades e preços")
+            }
+            Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GhostButton("Desfazer", Modifier.weight(1f)) { vm.undoFinish() }
                 PrimaryButton("Feito", modifier = Modifier.weight(1f)) { vm.closeFinished() }
             }
         }
+    }
+}
+
+@Composable
+private fun OutlineAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.height(44.dp).clip(RoundedCornerShape(12.dp)).border(1.5.dp, p.act, RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = p.act, modifier = Modifier.size(20.dp))
+        Text(label, color = p.act, fontWeight = FontWeight.Bold)
     }
 }
