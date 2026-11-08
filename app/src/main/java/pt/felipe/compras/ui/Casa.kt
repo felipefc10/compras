@@ -1,0 +1,305 @@
+package pt.felipe.compras.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import pt.felipe.compras.data.Item
+import pt.felipe.compras.data.Market
+import pt.felipe.compras.data.Snapshot
+import pt.felipe.compras.data.nameKey
+import pt.felipe.compras.logic.Restock
+import pt.felipe.compras.logic.cartTotal
+import pt.felipe.compras.logic.eur
+import pt.felipe.compras.logic.isLow
+import pt.felipe.compras.logic.shelves
+
+/** What's at home: low items first, then by place, each with − count +. */
+@Composable
+fun CasaPane(vm: AppViewModel, snap: Snapshot, modifier: Modifier, navPad: Boolean, onOpen: (String) -> Unit, onNew: (String, Boolean) -> Unit) {
+    val p = LocalPalette.current
+    val shelf = remember(snap.items) { shelves(snap.items) }
+    Box(modifier.fillMaxHeight().background(p.bg)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 120.dp)) {
+            item(key = "head") {
+                Column(Modifier.statusBarsPadding().padding(horizontal = 16.dp).padding(top = 14.dp, bottom = 6.dp)) {
+                    Text("O que há em casa", color = p.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp, bottom = 14.dp))
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.surface)) {
+                        Box(Modifier.fillMaxWidth().height(6.dp).background(if (shelf.low.isEmpty()) p.ok else p.warn))
+                        Column(Modifier.padding(16.dp)) {
+                            Text("CASA", color = p.ink, fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 48.sp, lineHeight = 44.sp)
+                            Text(
+                                when {
+                                    shelf.tracked == 0 -> "Nada controlado ainda"
+                                    shelf.low.isEmpty() -> "Tudo acima do mínimo · ${shelf.tracked} controlados"
+                                    else -> "${shelf.low.size} a acabar · ${shelf.tracked} controlados"
+                                },
+                                color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            if (shelf.tracked == 0) item(key = "empty") {
+                Column(Modifier.padding(16.dp).fillMaxWidth().border(2.dp, p.line, RoundedCornerShape(14.dp)).padding(20.dp)) {
+                    Text("O QUE QUERES CONTROLAR?", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp, color = p.ink)
+                    Text(
+                        "Escreve em baixo um item (leite, ovos, papel higiénico…) e diz quantos tens e o mínimo que queres ter. " +
+                            "Quando ficar abaixo do mínimo, vai para a lista sozinho. Ao terminar compras, o que compraste entra aqui.",
+                        color = p.muted, modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            }
+            if (shelf.low.isNotEmpty()) item(key = "low") {
+                StockGroup("A acabar", "já vai na lista", shelf.low, warn = true, vm, onOpen)
+            }
+            for ((place, list) in shelf.places) item(key = "place-$place") {
+                StockGroup(place, null, list, warn = false, vm, onOpen)
+            }
+        }
+        TrackBar(snap.items, Modifier.align(Alignment.BottomCenter), navPad) { text, existing ->
+            val known = existing ?: snap.items.firstOrNull { it.nameKey == nameKey(text) }
+            if (known != null) vm.trackByName(known.name, known)?.let(onOpen) else if (text.isNotBlank()) onNew(text, true)
+        }
+    }
+}
+
+@Composable
+private fun StockGroup(title: String, hint: String?, list: List<Item>, warn: Boolean, vm: AppViewModel, onOpen: (String) -> Unit) {
+    val p = LocalPalette.current
+    Column(Modifier.padding(top = 14.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                title.uppercase(), fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, letterSpacing = 1.2.sp,
+                color = if (warn) p.warn else p.muted, modifier = Modifier.weight(1f),
+            )
+            if (hint != null) Text(hint, color = p.muted, fontSize = 12.sp)
+        }
+        Column(Modifier.fillMaxWidth().background(p.surface)) {
+            HorizontalDivider(color = p.line)
+            list.forEachIndexed { i, it ->
+                if (i > 0) HorizontalDivider(color = p.line)
+                StockRow(it, onMinus = { vm.adjustStock(it, -1) }, onPlus = { vm.adjustStock(it, +1) }, onOpen = { onOpen(it.id) })
+            }
+            HorizontalDivider(color = p.line)
+        }
+    }
+}
+
+@Composable
+private fun StockRow(item: Item, onMinus: () -> Unit, onPlus: () -> Unit, onOpen: () -> Unit) {
+    val p = LocalPalette.current
+    val n = item.stock ?: 0
+    val low = isLow(item)
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).clickable(onClick = onOpen).padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 8.dp)) {
+            Text(item.name, fontSize = 17.sp, fontWeight = FontWeight.Medium, color = p.ink)
+            Text(
+                when {
+                    item.minStock == 0 -> "sem mínimo"
+                    low && item.onList -> "mín. ${item.minStock} · na lista"
+                    low -> "mín. ${item.minStock} · fora da lista"
+                    else -> "mín. ${item.minStock}"
+                },
+                fontSize = 13.sp, color = if (low) p.warn else p.muted,
+            )
+            Pips(n, item.minStock, low)
+        }
+        RoundButton("−", enabled = n > 0, label = "Gastei 1 ${item.name}", onClick = onMinus)
+        Text(
+            "$n", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 28.sp, color = if (low) p.warn else p.ink,
+            textAlign = TextAlign.Center, modifier = Modifier.width(44.dp).semantics { contentDescription = "$n em casa" },
+        )
+        RoundButton("+", enabled = true, label = "Mais 1 ${item.name}", onClick = onPlus)
+    }
+}
+
+/** Count against the minimum at a glance: filled = have, outlined = needed to reach the minimum. */
+@Composable
+private fun Pips(n: Int, min: Int, low: Boolean) {
+    val p = LocalPalette.current
+    val total = maxOf(n, min).coerceAtMost(10)
+    if (total == 0) return
+    Row(Modifier.padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        for (i in 0 until total) {
+            val filled = i < n
+            Box(
+                Modifier.width(12.dp).height(5.dp).clip(RoundedCornerShape(2.dp))
+                    .background(if (filled) (if (low) p.warn else p.ink) else p.line)
+                    .then(if (!filled && i < min) Modifier.border(1.dp, p.warn, RoundedCornerShape(2.dp)) else Modifier),
+            )
+        }
+        if (n > 10) Text("+", fontSize = 10.sp, color = p.muted)
+    }
+}
+
+@Composable
+private fun RoundButton(text: String, enabled: Boolean, label: String, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.size(48.dp).padding(2.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, p.line, RoundedCornerShape(12.dp))
+            .background(p.surface).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+    ) { Text(text, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = if (enabled) p.ink else p.line) }
+}
+
+/** "Controlar item…": pick an existing item or type a new one to start counting it. */
+@Composable
+private fun TrackBar(items: List<Item>, modifier: Modifier, navPad: Boolean, onTrack: (String, Item?) -> Unit) {
+    val p = LocalPalette.current
+    var text by rememberSaveable { mutableStateOf("") }
+    var focused by remember { mutableStateOf(false) }
+    val suggestions = remember(text, items) {
+        val k = nameKey(text)
+        if (k.isEmpty()) emptyList() else {
+            val words = k.split(" ")
+            items.filter { it.stock == null && words.all { w -> it.nameKey.contains(w) } }
+                .sortedWith(compareByDescending<Item> { it.nameKey.startsWith(k) }.thenByDescending { it.lastBought }).take(6)
+        }
+    }
+    fun submit() { if (text.isNotBlank()) { onTrack(text, null); text = "" } }
+    Column(
+        modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.3f to p.bg))
+            .then(if (navPad) Modifier.navigationBarsPadding() else Modifier).imePadding().padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+            if (focused && suggestions.isNotEmpty()) Column(
+                Modifier.fillMaxWidth().padding(bottom = 8.dp).shadow(10.dp, RoundedCornerShape(14.dp))
+                    .background(p.surface, RoundedCornerShape(14.dp)).padding(6.dp),
+            ) {
+                for (s in suggestions) Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onTrack(s.name, s); text = "" }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Text(s.name, fontWeight = FontWeight.Medium, color = p.ink)
+                    Text(s.category, fontSize = 13.sp, color = p.muted)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BasicTextField(
+                    value = text, onValueChange = { text = it }, singleLine = true,
+                    textStyle = TextStyle(fontFamily = Body, fontSize = 17.sp, color = p.ink), cursorBrush = SolidColor(p.act),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    modifier = Modifier.weight(1f).height(52.dp).shadow(6.dp, CircleShape).background(p.surface, CircleShape)
+                        .border(1.dp, if (focused) p.act else p.line, CircleShape).onFocusChanged { focused = it.isFocused }
+                        .semantics { contentDescription = "Controlar item em casa" },
+                    decorationBox = { inner ->
+                        Box(Modifier.padding(horizontal = 18.dp), contentAlignment = Alignment.CenterStart) {
+                            if (text.isEmpty()) Text("Controlar item…", color = p.muted, fontSize = 17.sp)
+                            inner()
+                        }
+                    },
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(52.dp).background(if (text.isBlank()) p.act.copy(alpha = 0.45f).compositeOver(p.bg) else p.act, CircleShape)
+                        .clickable(enabled = text.isNotBlank(), role = Role.Button) { submit() }.semantics { contentDescription = "Controlar" },
+                ) { Icon(Icons.Rounded.Add, contentDescription = null, tint = p.actInk) }
+            }
+        }
+    }
+}
+
+/** After "Terminar compras": what left the list and how the counts at home changed. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FinishedSheet(vm: AppViewModel, lines: List<Restock>, market: Market?) {
+    val p = LocalPalette.current
+    val total = remember(lines) { cartTotal(lines.map { it.item }, market?.id) }
+    val tracked = lines.filter { it.after != null }
+    val others = lines.size - tracked.size
+    ModalBottomSheet(onDismissRequest = vm::closeFinished, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+            Text("COMPRAS TERMINADAS", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = p.ink)
+            Text(
+                listOfNotNull(
+                    if (lines.size == 1) "1 item" else "${lines.size} itens",
+                    total.sum.takeIf { total.priced > 0 }?.let { eur(it) },
+                    market?.name,
+                ).joinToString(" · "),
+                color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
+            )
+            if (tracked.isNotEmpty()) {
+                SectionLabel("Em casa agora", Modifier.padding(bottom = 4.dp))
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, p.line, RoundedCornerShape(12.dp))) {
+                    tracked.take(8).forEachIndexed { i, r ->
+                        if (i > 0) HorizontalDivider(color = p.line)
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(r.item.name, color = p.ink, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                            Text("${r.before} → ${r.after}", color = p.ok, fontWeight = FontWeight.Bold, fontFamily = Display, fontSize = 18.sp)
+                        }
+                    }
+                    if (tracked.size > 8) Text("+ ${tracked.size - 8} outros", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(14.dp))
+                }
+            }
+            if (others > 0) Text(
+                if (others == 1) "1 item saiu da lista (não é controlado em casa)." else "$others itens saíram da lista (não são controlados em casa).",
+                color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp),
+            )
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GhostButton("Desfazer", Modifier.weight(1f)) { vm.undoFinish() }
+                PrimaryButton("Feito", modifier = Modifier.weight(1f)) { vm.closeFinished() }
+            }
+        }
+    }
+}

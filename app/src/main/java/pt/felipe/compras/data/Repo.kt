@@ -1,6 +1,7 @@
 package pt.felipe.compras.data
 
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.SetOptions
@@ -77,7 +78,9 @@ class ListRepo(private val db: FirebaseFirestore = FirebaseFirestore.getInstance
     /** Replaces exactly the given top-level fields (nested maps like `products` are replaced, not merged). */
     fun patch(listId: String, id: String, fields: Map<String, Any?>) {
         val f = fields + ("updatedAt" to System.currentTimeMillis())
-        items(listId).document(id).set(f, SetOptions.mergeFields(f.keys.toList()))
+        // Increments must go through update(): with set(mergeFields) the field is overwritten by the delta.
+        if (f.values.any { it is FieldValue }) items(listId).document(id).update(f)
+        else items(listId).document(id).set(f, SetOptions.mergeFields(f.keys.toList()))
     }
 
     fun patchMany(listId: String, patches: List<Pair<String, Map<String, Any?>>>) {
@@ -85,7 +88,8 @@ class ListRepo(private val db: FirebaseFirestore = FirebaseFirestore.getInstance
         val now = System.currentTimeMillis()
         patches.forEach { (id, fields) ->
             val f = fields + ("updatedAt" to now)
-            batch.set(items(listId).document(id), f, SetOptions.mergeFields(f.keys.toList()))
+            if (f.values.any { it is FieldValue }) batch.update(items(listId).document(id), f)
+            else batch.set(items(listId).document(id), f, SetOptions.mergeFields(f.keys.toList()))
         }
         batch.commit()
     }

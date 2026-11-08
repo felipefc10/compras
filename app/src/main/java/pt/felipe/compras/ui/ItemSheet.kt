@@ -47,6 +47,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
@@ -64,6 +66,9 @@ import pt.felipe.compras.data.Seed
 import pt.felipe.compras.data.nameKey
 import pt.felipe.compras.logic.eur
 import pt.felipe.compras.logic.priceAt
+import pt.felipe.compras.logic.PLACES
+import pt.felipe.compras.logic.placeOf
+import pt.felipe.compras.logic.stockTarget
 
 /** Saves [value] shortly after typing stops, and once more when it leaves the screen, so nothing typed is lost. */
 @Composable
@@ -100,6 +105,11 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, onClose: () -
     var note by remember(item.id) { mutableStateOf(item.note) }
     var removed by remember { mutableStateOf(false) }
     val current by rememberUpdatedState(item)
+    // Open on the details, not the keyboard (focus would otherwise follow from the field that opened the sheet).
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focusMgr = androidx.compose.ui.platform.LocalFocusManager.current
+    val sink = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(item.id) { repeat(3) { delay(200); runCatching { sink.requestFocus() }; keyboard?.hide() } }
 
     AutoSave(name) { v -> val n = v.trim(); if (!removed && n.isNotEmpty() && n != current.name) vm.patch(item.id, mapOf("name" to n, "nameKey" to nameKey(n))) }
     AutoSave(qty) { v -> if (!removed) vm.patch(item.id, mapOf("qty" to v.trim())) }
@@ -107,6 +117,7 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, onClose: () -
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = state, containerColor = p.surface) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+            Box(Modifier.size(1.dp).focusRequester(sink).focusable())
             Text(
                 item.name.uppercase(), fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = p.ink,
                 modifier = Modifier.padding(horizontal = 16.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -121,6 +132,8 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, onClose: () -
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(note, { note = it }, label = { Text("Nota") }, placeholder = { Text("Ex.: só se estiver em promoção") }, colors = fieldColors(), modifier = Modifier.fillMaxWidth())
 
+                StockSection(vm, item)
+
                 SectionLabel("Onde se compra", Modifier.padding(top = 18.dp, bottom = 2.dp))
                 Text(
                     when {
@@ -133,7 +146,7 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, onClose: () -
                 for (m in markets) MarketRow(vm, item, m, onPick)
             }
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (item.onList) GhostButton("Tirar da lista", Modifier.weight(1f)) { vm.patch(item.id, mapOf("onList" to false, "inCart" to false)); onClose() }
+                if (item.onList) GhostButton("Tirar da lista", Modifier.weight(1f)) { vm.removeFromList(item); onClose() }
                 else PrimaryButton("Pôr na lista", modifier = Modifier.weight(1f)) { vm.patch(item.id, mapOf("onList" to true, "inCart" to false, "addedAt" to System.currentTimeMillis())); onClose() }
                 GhostButton("Esquecer item", Modifier.weight(1f), danger = true) { removed = true; vm.forget(item); onClose() }
             }
@@ -262,5 +275,64 @@ fun ago(t: Long): String {
         min < 60 -> "há $min min"
         min < 60 * 24 -> "há ${(min + 30) / 60} h"
         else -> "há ${(min + 720) / 1440} dias"
+    }
+}
+
+/** Count at home, the minimum that puts it on the list, how many to top up to, and where it's kept. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StockSection(vm: AppViewModel, item: Item) {
+    val p = LocalPalette.current
+    SectionLabel("Em casa", Modifier.padding(top = 18.dp, bottom = 4.dp))
+    val stock = item.stock
+    if (stock == null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Não é controlado em casa.", color = p.muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            GhostButton("Controlar em casa", Modifier.width(180.dp)) { vm.track(item) }
+        }
+        return
+    }
+    @Composable
+    fun line(label: String, hint: String, n: Int, onChange: (Int) -> Unit) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(label, color = p.ink, fontWeight = FontWeight.Medium)
+                Text(hint, color = p.muted, fontSize = 13.sp)
+            }
+            Stepper(n, onChange, label)
+        }
+    }
+    line("Tenho", "embalagens em casa", stock) { vm.setStock(item, it) }
+    line("Mínimo", if (item.minStock == 0) "sem mínimo: nunca entra sozinho na lista" else "abaixo disto vai para a lista", item.minStock) { vm.setMin(item, it) }
+    if (item.minStock > 0) line("Comprar até", "ao comprar, ficar com ${stockTarget(item)}", stockTarget(item)) { vm.setBuyTo(item, it) }
+    Text("Onde fica", color = p.ink, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp))
+    val here = placeOf(item)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (pl in (PLACES + here).distinct()) {
+            val on = pl == here
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.height(40.dp).clip(RoundedCornerShape(20.dp))
+                    .background(if (on) p.ink else p.surface).border(1.dp, if (on) p.ink else p.line, RoundedCornerShape(20.dp))
+                    .clickable(role = Role.RadioButton) { vm.setPlace(item, pl) }.padding(horizontal = 14.dp),
+            ) { Text(pl, color = if (on) p.bg else p.ink, fontWeight = FontWeight.Medium) }
+        }
+    }
+    TextButton(onClick = { vm.untrack(item) }, modifier = Modifier.padding(top = 4.dp)) { Text("Deixar de controlar", color = p.muted) }
+}
+
+/** Category as a tappable word with a menu, for the new-item sheet. */
+@Composable
+fun CategoryMenu(value: String, onChange: (String) -> Unit) {
+    val p = LocalPalette.current
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Text(
+            "$value ▾", color = p.act, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(role = Role.DropdownList) { open = true }.padding(horizontal = 4.dp, vertical = 6.dp),
+        )
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            for (c in Seed.CATEGORIES) DropdownMenuItem(text = { Text(c) }, onClick = { open = false; onChange(c) })
+        }
     }
 }
