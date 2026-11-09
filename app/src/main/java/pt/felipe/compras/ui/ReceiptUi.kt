@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Store
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -79,8 +80,10 @@ import pt.felipe.compras.logic.parseReceipt
 import java.io.File
 
 /** Reads the text of a receipt photo on the phone, one printed row per line (description and price joined). */
-suspend fun ocrRows(ctx: Context, uri: Uri): List<String> {
-    val text = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(InputImage.fromFilePath(ctx, uri)).await()
+suspend fun ocrRows(ctx: Context, uri: Uri): List<String> = ocrRows(InputImage.fromFilePath(ctx, uri))
+
+suspend fun ocrRows(image: InputImage): List<String> {
+    val text = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image).await()
     // Description and price are often separate blocks: regroup ML Kit's lines into printed rows by height.
     val lines = text.textBlocks.flatMap { it.lines }.mapNotNull { l -> l.boundingBox?.let { it to l.text } }
     if (lines.isEmpty()) return emptyList()
@@ -90,12 +93,41 @@ suspend fun ocrRows(ctx: Context, uri: Uri): List<String> {
         val row = rows.lastOrNull()
         if (row != null && kotlin.math.abs(row.first().first.centerY() - l.first.centerY()) < h * 0.6) row += l else rows += mutableListOf(l)
     }
-    return rows.map { r -> r.sortedBy { it.first.left }.joinToString("  ") { it.second } }}
+    return rows.map { r -> r.sortedBy { it.first.left }.joinToString("  ") { it.second } }
+}
+
+/**
+ * The printed rows of an invoice PDF (Pingo Doce, Intermarché, Continente…): its text when the PDF carries
+ * readable text, otherwise each page drawn as an image and read with the on-phone text recognition.
+ */
+suspend fun pdfRows(ctx: Context, pdf: ByteArray): List<String> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+    val text = runCatching { pt.felipe.compras.logic.PdfText.rows(pdf) }.getOrDefault(emptyList())
+    if (parseReceipt(text).lines.isNotEmpty()) return@withContext text
+    // Text hidden behind font encodings (or a scanned PDF): draw the pages and read them.
+    val file = File(ctx.cacheDir, "receipts").apply { mkdirs() }.let { File(it, "fatura.pdf") }
+    file.writeBytes(pdf)
+    val out = mutableListOf<String>()
+    android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+        android.graphics.pdf.PdfRenderer(fd).use { r ->
+            for (i in 0 until minOf(r.pageCount, 6)) r.openPage(i).use { page ->
+                val w = 1600
+                val h = (w.toFloat() * page.height / page.width).toInt().coerceAtMost(8000)
+                val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+                bmp.eraseColor(android.graphics.Color.WHITE)
+                page.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                out += ocrRows(InputImage.fromBitmap(bmp, 0))
+                bmp.recycle()
+            }
+        }
+    }
+    file.delete()
+    out.ifEmpty { text }
+}
 
 /** Where to read a receipt from. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReceiptSourceSheet(onPhoto: () -> Unit, onImage: () -> Unit, onContinente: () -> Unit, onClose: () -> Unit) {
+fun ReceiptSourceSheet(onPhoto: () -> Unit, onImage: () -> Unit, onPdf: () -> Unit, onContinente: () -> Unit, onClose: () -> Unit) {
     val p = LocalPalette.current
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
@@ -103,6 +135,7 @@ fun ReceiptSourceSheet(onPhoto: () -> Unit, onImage: () -> Unit, onContinente: (
             Text("O que compraste entra em casa, sai da lista, e os preços pagos ficam guardados.", color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
             SourceRow(Icons.Rounded.PhotoCamera, "Fotografar o talão", "Em papel, de qualquer loja") { onPhoto() }
             SourceRow(Icons.Rounded.PhotoLibrary, "Escolher imagem", "Uma foto ou captura de ecrã de um talão") { onImage() }
+            SourceRow(Icons.Rounded.PictureAsPdf, "Fatura em PDF", "A fatura eletrónica do Pingo Doce, Intermarché ou outra loja") { onPdf() }
             SourceRow(Icons.Rounded.Store, "Talão do Cartão Continente", "Vai buscar sozinho o talão digital da última compra") { onContinente() }
         }
     }
@@ -124,11 +157,11 @@ private fun SourceRow(icon: ImageVector, title: String, sub: String, onClick: ()
     }
 }
 
-/** Launchers for the camera and the image picker, plus the text recognition. Calls [onText] with the receipt rows. */
-class ReceiptInput(val takePhoto: () -> Unit, val pickImage: () -> Unit)
+/** Launchers for the camera, the image picker and the PDF picker, plus the reading. Calls [onText] / [onPdf] with the rows. */
+class ReceiptInput(val takePhoto: () -> Unit, val pickImage: () -> Unit, val pickPdf: () -> Unit)
 
 @Composable
-fun rememberReceiptInput(onText: (List<String>, Uri) -> Unit, onError: (String) -> Unit): ReceiptInput {
+fun rememberReceiptInput(onText: (List<String>, Uri) -> Unit, onPdf: (List<String>, ByteArray) -> Unit, onError: (String) -> Unit): ReceiptInput {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val photo = remember { File(ctx.cacheDir, "receipts").apply { mkdirs() }.let { File(it, "talao.jpg") } }
@@ -139,7 +172,17 @@ fun rememberReceiptInput(onText: (List<String>, Uri) -> Unit, onError: (String) 
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) read(photoUri) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) read(uri) }
-    return remember { ReceiptInput({ camera.launch(photoUri) }, { picker.launch("image/*") }) }
+    val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            runCatching {
+                val bytes = ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                require(bytes.size < 15_000_000) { "too big" }
+                bytes to pdfRows(ctx, bytes)
+            }.onSuccess { (bytes, rows) -> if (rows.isEmpty()) onError("Este PDF não tem texto que se consiga ler.") else onPdf(rows, bytes) }
+                .onFailure { onError("Não foi possível abrir o PDF.") }
+        }
+    }
+    return remember { ReceiptInput({ camera.launch(photoUri) }, { picker.launch("image/*") }, { pdfPicker.launch(arrayOf("application/pdf")) }) }
 }
 
 /** One receipt line under review. */

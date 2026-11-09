@@ -32,6 +32,14 @@ private val STORES = listOf(
     "aldi" to listOf("aldi"),
 )
 
+/** The store's name or company line at the top ("PINGO DOCE - DISTRIBUICAO ALIMENTAR SA"), never a product. */
+private fun isHeader(k: String): Boolean =
+    STORES.any { (_, keys) -> keys.any { k.contains(it) } } ||
+        listOf("distribuicao", "hipermercados", "supermercados", "unipessoal").any { k.contains(it) } ||
+        Regex("""\b(sa|lda|s a)$""").containsMatchIn(k)
+
+private val DATE = Regex("""\d{1,2}[/-]\d{1,2}[/-]\d{2,4}""")
+
 private fun num(s: String) = s.replace(',', '.').toDouble()
 private fun r2(d: Double) = round(d * 100) / 100
 
@@ -70,8 +78,10 @@ fun parseReceipt(rows: List<String>): Receipt {
         if (SKIP.any { k.startsWith(it) || k.contains(" $it ") }) continue
         if (k.contains("deposito") && price != null) continue
 
-        // "(C)  KETCHUP NATURAL CONTINENTE 560G" with its quantity and price on the next row.
-        if (price == null && !row.endsWith(":") && VAT_MARK.containsMatchIn(row) && QTY.find(row) == null) {
+        // A product with its quantity and price on the next row: "(C)  KETCHUP NATURAL CONTINENTE 560G" (Continente),
+        // "LEITE MEIO GORDO PD 1L" (Pingo Doce). Only kept if a "N X price" row comes next.
+        if (price == null && !row.endsWith(":") && QTY.find(row) == null && !DATE.containsMatchIn(row) &&
+            (VAT_MARK.containsMatchIn(row) || !isHeader(k))) {
             pendingName = VAT_MARK.replace(row, "").trim().takeIf { it.count(Char::isLetter) >= 3 }
             continue
         }

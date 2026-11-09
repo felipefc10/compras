@@ -133,6 +133,11 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     var receiptPdf by remember { mutableStateOf<ByteArray?>(null) }
     val receiptInput = rememberReceiptInput(
         onText = { rows, uri -> receiptRows = rows; receiptImage = uri; receiptPdf = null; receiptFrom = "foto"; receipt = pt.felipe.compras.logic.parseReceipt(rows) },
+        onPdf = { rows, bytes ->
+            val r = pt.felipe.compras.logic.parseReceipt(rows)
+            if (r.lines.isEmpty()) vm.say("A fatura não tem linhas de produtos que se consigam ler.")
+            else { receiptRows = rows; receiptImage = null; receiptPdf = bytes; receiptFrom = "pdf"; receipt = r }
+        },
         onError = { vm.say(it) },
     )
     var linkQueue by remember { mutableStateOf<List<Triple<String, Int, Boolean>>>(emptyList()) } // barcode, packs, from put-away
@@ -209,6 +214,7 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     if (receiptSource) ReceiptSourceSheet(
         onPhoto = { receiptSource = false; receiptInput.takePhoto() },
         onImage = { receiptSource = false; receiptInput.pickImage() },
+        onPdf = { receiptSource = false; receiptInput.pickPdf() },
         onContinente = { receiptSource = false; storeWeb = true },
         onClose = { receiptSource = false },
     )

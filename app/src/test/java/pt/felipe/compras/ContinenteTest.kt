@@ -59,6 +59,22 @@ class ContinenteTest {
         assertTrue(looksLikeReceipt(rows, r))
     }
 
+    @Test fun `pingo doce style invoice, quantity row under its product`() {
+        val r = parseReceipt(listOf(
+            "PINGO DOCE - DISTRIBUICAO ALIMENTAR SA", "FATURA SIMPLIFICADA FS 0000/000", "NIF 500000000",
+            "QUEIJO EMMENTAL FATIAS PD 200G  2,19", "LEITE MEIO GORDO PD 1L", "6 X 0,79  4,74",
+            "IOG GREGO NATURAL PD 4X115G  1,89", "DESCONTO  -0,30", "PAPEL HIGIENICO 12 ROLOS  3,99",
+            "TOTAL A PAGAR  12,51", "MULTIBANCO  12,51", "IVA 6% 0,52",
+        ))
+        assertEquals("pingodoce", r.store)
+        assertEquals(12.51, r.total!!, 0.001)
+        assertEquals(listOf("QUEIJO EMMENTAL FATIAS PD 200G", "LEITE MEIO GORDO PD 1L", "IOG GREGO NATURAL PD 4X115G", "PAPEL HIGIENICO 12 ROLOS"), r.lines.map { it.text })
+        assertEquals(1, r.lines[0].qty)
+        assertEquals(6, r.lines[1].qty)
+        assertEquals(0.79, r.lines[1].unitPrice, 0.001)
+        assertEquals(1.59, r.lines[2].price, 0.001)
+    }
+
     private val list = listOf(
         Movement(0, "Continente", "2026-11-08", 21.00, true),
         Movement(1, "Continente", "2026-11-08", 4.35, true),
