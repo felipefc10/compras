@@ -391,6 +391,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** A receipt (PDF or photo) shared to the app, waiting to be read and reviewed. */
+    class SharedReceipt(val bytes: ByteArray, val isPdf: Boolean)
+    private val _shared = MutableStateFlow<SharedReceipt?>(null)
+    val shared: StateFlow<SharedReceipt?> = _shared.asStateFlow()
+    fun shareReceipt(bytes: ByteArray, isPdf: Boolean) { _shared.value = SharedReceipt(bytes, isPdf) }
+    fun sharedTaken() { _shared.value = null }
+
     private val _notSame = MutableStateFlow(prefs.getStringSet("notSame", emptySet())!!.toSet())
     /** Pairs of items (sorted ids joined by "|") you said are different, so Casa stops asking. Kept on this phone. */
     val notSamePairs: StateFlow<Set<String>> = _notSame.asStateFlow()

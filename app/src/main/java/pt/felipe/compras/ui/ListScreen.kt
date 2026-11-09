@@ -140,6 +140,31 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
         },
         onError = { vm.say(it) },
     )
+    // A PDF or photo shared to the app ("Partilhar -> Compras" from Gmail or Files): read it into the review.
+    val shared by vm.shared.collectAsState()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(shared) {
+        val s = shared ?: return@LaunchedEffect
+        vm.say("A ler o talão…")
+        // Cleared only at the end: clearing it first would change this effect's key and cancel the reading.
+        runCatching {
+            if (s.isPdf) {
+                val rows = pdfRows(ctx, s.bytes)
+                val r = pt.felipe.compras.logic.parseReceipt(rows)
+                if (r.lines.isEmpty()) vm.say("A fatura não tem linhas de produtos que se consigam ler.")
+                else { vm.dismissToast(); receiptRows = rows; receiptImage = null; receiptPdf = s.bytes; receiptFrom = "pdf"; receipt = r }
+            } else {
+                val f = java.io.File(ctx.cacheDir, "receipts").apply { mkdirs() }.let { java.io.File(it, "partilhado.jpg") }
+                f.writeBytes(s.bytes)
+                val uri = android.net.Uri.fromFile(f)
+                val rows = ocrRows(ctx, uri)
+                val r = pt.felipe.compras.logic.parseReceipt(rows)
+                if (r.lines.isEmpty()) vm.say("Não se leram produtos nesta imagem.")
+                else { vm.dismissToast(); receiptRows = rows; receiptImage = uri; receiptPdf = null; receiptFrom = "foto"; receipt = r }
+            }
+        }.onFailure { if (it !is kotlinx.coroutines.CancellationException) vm.say("Não foi possível ler o ficheiro partilhado.") }
+        vm.sharedTaken()
+    }
     var linkQueue by remember { mutableStateOf<List<Triple<String, Int, Boolean>>>(emptyList()) } // barcode, packs, from put-away
     val focusMgr = LocalFocusManager.current
     val keyboardCtl = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
