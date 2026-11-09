@@ -15,12 +15,13 @@ import pt.felipe.compras.data.toMap
 private val ABBREV = mapOf(
     "qj" to "queijo", "iog" to "iogurte", "leit" to "leite", "fiamb" to "fiambre", "beb" to "bebida",
     "choc" to "chocolate", "bol" to "bolacha", "detg" to "detergente", "cereal" to "cereais",
+    "ral" to "ralado", "fat" to "fatias", "hamb" to "hamburguer", "bov" to "bovino", "fla" to "flamengo",
 )
 
 /** Store brands and words that describe the pack, not the thing. */
 private val NOISE = setOf(
     "continente", "cnt", "pingo", "doce", "auchan", "polegar", "mercadona", "hacendado", "deliplus", "lidl", "milbona",
-    "aldi", "intermarche", "selection", "seleccao", "equilibrio", "pack", "emb", "embalagem", "un", "uni", "unid",
+    "aldi", "intermarche", "itm", "pd", "selection", "seleccao", "equilibrio", "pack", "emb", "embalagem", "un", "uni", "unid",
     "kg", "g", "gr", "ml", "cl", "l", "lt", "x", "de", "da", "do", "das", "dos", "com", "e", "em", "bio", "pt",
 )
 private val SIZE = Regex("""^\d+([.,]\d+)?(kg|g|gr|ml|cl|l|lt|un|x\d+)?$""")
@@ -28,7 +29,9 @@ private val SIZE = Regex("""^\d+([.,]\d+)?(kg|g|gr|ml|cl|l|lt|un|x\d+)?$""")
 /** The words that say what a product is: abbreviations expanded, sizes, store brands and the [brand] dropped. */
 fun coreWords(text: String, brand: String = ""): List<String> {
     val drop = nameKey(brand).split(" ").filter { it.isNotEmpty() }.toSet()
-    return nameKey(text).split(" ").asSequence()
+    // "QJ.RAL.EMME200G" -> "qj ral emme 200g": receipts glue words with dots and sizes to names.
+    val spaced = nameKey(text.replace(Regex("[./,;:]"), " ")).replace(Regex("""(?<=[a-z])(?=\d)"""), " ")
+    return spaced.split(" ").asSequence()
         .map { ABBREV[it] ?: it }
         .filter { it.length > 1 && it !in NOISE && it !in drop && !SIZE.matches(it) && it.any(Char::isLetter) }
         .distinct().toList()

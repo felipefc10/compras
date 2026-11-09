@@ -52,10 +52,17 @@ fun parseReceipt(rows: List<String>): Receipt {
     val clean = rows.map {
         it.replace('\t', ' ')
             .replace(Regex("""(\d)\s*([.,])\s+(\d{2})(?!\d)"""), "$1$2$3") // OCR reads "0,89" as "0, 89"
+            .replace(Regex("""(?i)\bEur\s*(?=-?\d)"""), "") // Intermarché: "FANTA UVA ZER 1.5L Eur0,99 B"
+            .replace(Regex("""^\*+\s*"""), "") // "*GULO POLP TOMA" (marked items)
             .replace(Regex("\\s{2,}"), "  ").trim()
     }.filter { it.isNotEmpty() }
     val head = clean.take(8).joinToString(" ").let(::nameKey)
+    // The store from the top rows; otherwise anywhere (Intermarché stores print their company name on top,
+    // and their own-brand products start with "ITM").
+    val all = " " + clean.joinToString(" ").let(::nameKey) + " "
     val store = STORES.firstOrNull { (_, keys) -> keys.any { head.contains(it) } }?.first
+        ?: STORES.firstOrNull { (_, keys) -> keys.any { all.contains(" $it ") } }?.first
+        ?: if (clean.count { nameKey(it).startsWith("itm ") } > 0) "intermarche" else null
     var total: Double? = null
     val out = mutableListOf<ReceiptLine>()
     var subtotal: Double? = null
@@ -118,7 +125,18 @@ fun parseReceipt(rows: List<String>): Receipt {
         pendingName = null
         out += ReceiptLine(name, packs, lineTotal, r2(lineTotal / packs))
     }
-    return Receipt(store, total, out, subtotal)
+    return Receipt(store, total, mergeRepeats(out), subtotal)
+}
+
+/** The same product scanned several times (Intermarché prints one row per pack) becomes one line with its count. */
+private fun mergeRepeats(lines: List<ReceiptLine>): List<ReceiptLine> {
+    val out = mutableListOf<ReceiptLine>()
+    for (l in lines) {
+        val i = out.indexOfFirst { it.text == l.text && kotlin.math.abs(it.unitPrice - l.unitPrice) < 0.005 }
+        if (i < 0) out += l
+        else out[i] = out[i].copy(qty = out[i].qty + l.qty, price = r2(out[i].price + l.price))
+    }
+    return out
 }
 
 /** True when page text looks like an invoice/receipt (a total plus invoice markers), not a shop page full of prices. */
@@ -137,7 +155,8 @@ data class Matched(val line: ReceiptLine, val item: Item?, val how: Match)
 fun matchReceipt(r: Receipt, items: List<Item>): List<Matched> = r.lines.map { line ->
     val key = nameKey(line.text)
     items.firstOrNull { key in it.aliases }?.let { return@map Matched(line, it, Match.LEARNED) }
-    val words = key.split(" ").filter { it.length >= 3 && it.any(Char::isLetter) }.toSet()
+    // Abbreviations expanded and glued words split ("ITM QJ.RAL.EMME200G" -> queijo ralado emme).
+    val words = coreWords(line.text).filter { it.length >= 3 }.toSet()
     val best = items.map { it to score(it, words) }.filter { it.second > 0 }.maxByOrNull { it.second }
     if (best != null && best.second >= 1.0) Matched(line, best.first, Match.GUESS) else Matched(line, null, Match.NONE)
 }

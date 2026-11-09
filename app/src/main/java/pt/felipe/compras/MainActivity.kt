@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) takeShared(intent)
         setContent {
             ComprasTheme {
                 val listId by vm.listId.collectAsState()
@@ -42,5 +43,25 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        takeShared(intent)
+    }
+
+    /** A receipt shared to the app (PDF or photo): read it now, while the app may still open it. */
+    private fun takeShared(intent: android.content.Intent?) {
+        intent ?: return
+        val uri: android.net.Uri = when (intent.action) {
+            android.content.Intent.ACTION_SEND -> androidx.core.content.IntentCompat.getParcelableExtra(intent, android.content.Intent.EXTRA_STREAM, android.net.Uri::class.java)
+            android.content.Intent.ACTION_VIEW -> intent.data
+            else -> null
+        } ?: return
+        val type = intent.type ?: contentResolver.getType(uri) ?: ""
+        val bytes = runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+        if (bytes == null || bytes.size > 15_000_000) { vm.say("Não foi possível abrir o ficheiro partilhado."); return }
+        vm.shareReceipt(bytes, isPdf = type.contains("pdf") || bytes.take(4).toByteArray().decodeToString() == "%PDF")
+        setIntent(android.content.Intent(intent).setAction(android.content.Intent.ACTION_MAIN)) // not again on rotation
     }
 }

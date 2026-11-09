@@ -38,6 +38,16 @@ class MergeTest {
         assertEquals("lc", likelySameItem(listOf(item("lc", "Leite com chocolate")), "Leite c/ chocolate Mimosa 1L")?.id)
     }
 
+    @Test fun `abbreviated receipt names find the item`() {
+        val r = pt.felipe.compras.logic.Receipt("intermarche", 3.58, listOf(
+            pt.felipe.compras.logic.ReceiptLine("ITM QJ.RAL.EMME200G", 2, 3.58, 1.79),
+            pt.felipe.compras.logic.ReceiptLine("LEIT UHT INTEIRO CNT 1L", 6, 5.94, 0.99),
+        ))
+        val m = pt.felipe.compras.logic.matchReceipt(r, items + item("li", "Leite inteiro"))
+        assertEquals("e", m[0].item?.id)
+        assertEquals("li", m[1].item?.id)
+    }
+
     @Test fun `merging adds counts and keeps every brand, barcode and name`() {
         val cnt = Product(id = "c1", name = "Queijo Emmental Continente 200g", ean = "111")
         val pres = Product(id = "p1", name = "Emmental Président 200g", ean = "222")

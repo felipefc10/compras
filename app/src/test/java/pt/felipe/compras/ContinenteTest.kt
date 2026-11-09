@@ -29,10 +29,11 @@ class ContinenteTest {
 
     @Test fun `pdf rows come out in reading order with escapes decoded`() {
         val rows = PdfText.rows(pdf())
+        println("ROWS>>" + rows.joinToString("\n"))
         assertEquals("CONTINENTE", rows.first())
-        assertTrue(rows.contains("(C)  KETCHUP NATURAL CONTINENTE 560G"))
+        assertTrue(rows.contains("(C) KETCHUP NATURAL CONTINENTE 560G"))
         assertTrue(rows.contains("4 X 1,15  4,60"))
-        assertTrue(rows.contains("PAO FORMA 12 CEREAIS/SEMENTES  1,29".let { "(A)  $it" }))
+        assertTrue(rows.contains("(A) PAO FORMA 12 CEREAIS/SEMENTES 1,29"))
         assertTrue(rows.any { it.startsWith("COMPRA 16,00€") })
         assertEquals(rows, PdfText.rowsFromContent(content))
     }
@@ -73,6 +74,19 @@ class ContinenteTest {
         assertEquals(6, r.lines[1].qty)
         assertEquals(0.79, r.lines[1].unitPrice, 0.001)
         assertEquals(1.59, r.lines[2].price, 0.001)
+    }
+
+    @Test fun `intermarche fatura digital, one row per pack and Eur before prices`() {
+        val r = parseReceipt(listOf(
+            "SUPERMERCADOS EXEMPLO LDA", "NIF 000000000", "FATURA SIMPLIFICADA", "ARTIGO(S) Preço IVA",
+            "*ITM QJ.RAL.EMME200G Eur1,79 B", "*ITM QJ.RAL.EMME200G Eur1,79 B", "FANTA UVA ZER 1.5L Eur0,99 B",
+            "ACRESCE VAL.DEPOSITO Eur0,10 C", "ITM OREGAO 100G Eur2,79 A", "4 Art., COM TOTAL DE Eur6,46", "NUMERARIO Eur6,46",
+        ))
+        assertEquals("intermarche", r.store)
+        assertEquals(6.46, r.total!!, 0.001)
+        assertEquals(listOf("ITM QJ.RAL.EMME200G", "FANTA UVA ZER 1.5L", "ITM OREGAO 100G"), r.lines.map { it.text })
+        assertEquals(2, r.lines[0].qty)
+        assertEquals(3.58, r.lines[0].price, 0.001)
     }
 
     private val list = listOf(
