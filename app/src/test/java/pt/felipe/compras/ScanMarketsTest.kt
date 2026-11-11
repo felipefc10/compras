@@ -138,6 +138,26 @@ class ScanMarketsTest {
         assertEquals(false, pt.felipe.compras.logic.receiptKey(a) == pt.felipe.compras.logic.receiptKey(b))
     }
 
+    @Test fun `savings printed under a price that is already reduced are not taken off again`() {
+        val r = pt.felipe.compras.logic.parseReceipt(listOf(
+            "CONTINENTE", "(C) REF C/GAS GUARANA 1,5LT", "2 X 0,99  1,98", "POUPANCA  1,00", "NS VALOR DE DEPOSITO UN", "2 X 0,10  0,20",
+            "(C) VINAGRE DE LIMPEZA 0,95", "SUBTOTAL  3,13", "Desconto Cartao Utilizado  3,00", "TOTAL A PAGAR  0,13",
+        ))
+        assertEquals(listOf(1.98, 0.95), r.lines.map { it.price })
+        assertEquals(0.99, r.lines.first().unitPrice, 0.001)
+    }
+
+    @Test fun `an intermarche receipt with a weighed item and no own-brand product`() {
+        val r = pt.felipe.compras.logic.parseReceipt(listOf(
+            "SUPERLOJA SUPERMERCADOS LDA", "FATURA SIMPLIFICADA", "ARTIGO(S) Preço IVA", "*JARDINEIRA NOVILHO.",
+            "0,832 kg X 11,99EURO/ kg Eur9,98 A", "*FOFINHO DOCEDIA REDO Eur1,30 B", "*FOFINHO DOCEDIA REDO Eur1,30 B",
+            "3 Art., COM TOTAL DE Eur12,58", "MULTIBANCO Eur12,58",
+        ))
+        assertEquals("intermarche", r.store)
+        assertEquals(listOf("JARDINEIRA NOVILHO." to 9.98, "FOFINHO DOCEDIA REDO" to 2.60), r.lines.map { it.text to it.price })
+        assertEquals(listOf(1, 2), r.lines.map { it.qty })
+    }
+
     @Test fun `a discount row written as DESC takes off the line above`() {
         val r = pt.felipe.compras.logic.parseReceipt(listOf("CONTINENTE", "LEITE MEIO GORDO 1L   5,40", "DESC. IMEDIATO   0,50", "DESCAFEINADO 250G   2,99", "TOTAL   7,89"))
         assertEquals(listOf(4.90, 2.99), r.lines.map { it.price })
