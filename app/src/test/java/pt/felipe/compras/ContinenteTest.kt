@@ -55,8 +55,10 @@ class ContinenteTest {
         )
         assertEquals(4, byName.getValue("KETCHUP NATURAL CONTINENTE 560G").qty)
         assertEquals(1.15, byName.getValue("KETCHUP NATURAL CONTINENTE 560G").unitPrice, 0.001)
-        assertEquals(2.58, byName.getValue("QJ GOUDA FATIAS CNT 200G").price, 0.001) // 2 x 1,39 - 0,20
-        assertEquals(3.49, byName.getValue("LASANHA BOLONHESA CNT 1KG").price, 0.001) // card discount after SUBTOTAL is not a line discount
+        // "DESCONTO DIRETO 0,20" under a line is for information: the printed prices already add up to the SUBTOTAL.
+        assertEquals(2.78, byName.getValue("QJ GOUDA FATIAS CNT 200G").price, 0.001)
+        assertEquals(3.99, byName.getValue("LASANHA BOLONHESA CNT 1KG").price, 0.001) // nor is the card discount after SUBTOTAL a line discount
+        assertEquals(21.00, r.lines.sumOf { it.price } + 0.20, 0.001) // + the bottle deposit
         assertTrue(looksLikeReceipt(rows, r))
     }
 
