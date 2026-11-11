@@ -40,6 +40,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 
 /** Shelf-label outline: square right side, pointed left edge. */
 private object TagShape : Shape {
@@ -158,4 +162,31 @@ fun settledItems(items: List<Item>, shown: (Item) -> Boolean, place: (Item) -> A
     }
     LaunchedEffect(items) { delay(1200); held = items }
     return held
+}
+
+/** [sink] goes on an empty focusable box at the top of a sheet, [touch] on the sheet's content. */
+class QuietOpen(val sink: FocusRequester, val touch: Modifier)
+
+/**
+ * A sheet opens on its content, not on the keyboard: focus would otherwise follow from the field that opened
+ * it. The window takes focus a moment after opening, so this is tried a few times, and it stops at the first
+ * touch, so a field tapped straight away keeps its focus and its keyboard.
+ */
+@Composable
+fun quietOpen(key: Any?): QuietOpen {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val sink = remember { FocusRequester() }
+    val touched = remember(key) { booleanArrayOf(false) }
+    LaunchedEffect(key) {
+        repeat(3) {
+            delay(200)
+            if (touched[0]) return@LaunchedEffect
+            runCatching { sink.requestFocus() }
+            keyboard?.hide()
+        }
+    }
+    val touch = Modifier.pointerInput(key) {
+        awaitPointerEventScope { while (true) { awaitPointerEvent(PointerEventPass.Initial); touched[0] = true } }
+    }
+    return QuietOpen(sink, touch)
 }

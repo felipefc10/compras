@@ -10,6 +10,9 @@ data class ReceiptLine(val text: String, val qty: Int, val price: Double, val un
 /** [subtotal] = before card/coupon discounts (what Cartão Continente lists as the purchase value). */
 data class Receipt(val store: String?, val total: Double?, val lines: List<ReceiptLine>, val subtotal: Double? = null)
 
+/** Tells one receipt from another: the same store, lines and total read again give the same key. */
+fun receiptKey(r: Receipt): String = "r:" + (listOf(r.store, r.total) + r.lines.map { "${it.text}|${it.qty}|${it.price}" }).hashCode()
+
 private val PRICE_END = Regex("""(-?\d{1,4}[.,]\d{2})\s*(?:€|EUR)?\s*[A-Z]?\s*%?\s*$""")
 private val QTY = Regex("""^\s*(\d+(?:[.,]\d+)?)\s*(un|uni|kg|g)?\s*[xX×*]\s*(\d{1,4}[.,]\d{2})""", RegexOption.IGNORE_CASE)
 private val SKIP = listOf(

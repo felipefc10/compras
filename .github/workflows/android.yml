@@ -37,12 +37,15 @@ jobs:
           ./gradlew assembleRelease --no-daemon
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/Compras.apk"
 
+      # A copy on GitHub only: when its storage is down, the phones still get the build below.
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: Compras-apk
           path: ${{ runner.temp }}/Compras.apk
 
       - name: Publish release
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
