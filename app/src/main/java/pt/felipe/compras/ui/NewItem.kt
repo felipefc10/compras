@@ -97,8 +97,7 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
     // Open on the results, not the keyboard: the name is already typed.
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    val sink = remember { androidx.compose.ui.focus.FocusRequester() }
-    LaunchedEffect(Unit) { repeat(3) { delay(200); runCatching { sink.requestFocus() }; keyboard?.hide() } }
+    val quiet = quietOpen(Unit)
 
     // Search after typing stops, and whenever the market changes.
     LaunchedEffect(name, searchAt) {
@@ -123,8 +122,8 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
     }
 
     ModalBottomSheet(onDismissRequest = { onDone(null) }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(0.94f).navigationBarsPadding().imePadding()) {
-            Box(Modifier.size(1.dp).focusRequester(sink).focusable())
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.94f).navigationBarsPadding().imePadding().then(quiet.touch)) {
+            Box(Modifier.size(1.dp).focusRequester(quiet.sink).focusable())
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Text(if (forStock) "CONTROLAR EM CASA" else "NOVO ITEM", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp, color = p.ink)
                 OutlinedTextField(

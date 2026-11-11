@@ -267,7 +267,7 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
                 enabled = ready.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(16.dp),
             ) {
                 val applied = ready.map { AppViewModel.ReceiptApply(it.text, it.itemId!!, it.qty, it.unitPrice) }
-                vm.applyReceipt(market?.id, applied)
+                vm.applyReceipt(market?.id, applied, pt.felipe.compras.logic.receiptKey(receipt))
                 onClose(applied)
             }
         }

@@ -73,6 +73,8 @@ data class Item(
     val aliases: List<String> = emptyList(),
     /** Packs bought at the last "Terminar compras" (a receipt read later only adds the difference). */
     val lastBoughtQty: Int = 0,
+    /** What counted those packs: "cart" (Terminar compras), "scan" (Arrumar compras) or a receipt's key ("r:…"). */
+    val lastBoughtBy: String = "",
     /** When a pack was used up (newest last, capped), for suggested minimums. */
     val used: List<Long> = emptyList(),
     /** Prices seen over time, per market (newest last, capped). */
@@ -127,7 +129,7 @@ fun Item.toMap(): Map<String, Any?> = mapOf(
     "lastBought" to lastBought, "updatedAt" to updatedAt,
     "stock" to stock, "minStock" to minStock, "cartQty" to cartQty,
     "autoAdded" to autoAdded, "snoozed" to snoozed, "eans" to eans,
-    "aliases" to aliases, "lastBoughtQty" to lastBoughtQty, "used" to used,
+    "aliases" to aliases, "lastBoughtQty" to lastBoughtQty, "lastBoughtBy" to lastBoughtBy, "used" to used,
     "history" to history.map { mapOf("m" to it.market, "t" to it.at, "p" to it.price) },
 )
 
@@ -145,6 +147,7 @@ fun itemFrom(id: String, m: Map<String, Any?>): Item = Item(
     eans = (m["eans"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
     aliases = (m["aliases"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
     lastBoughtQty = m["lastBoughtQty"].lng().toInt(),
+    lastBoughtBy = m["lastBoughtBy"] as? String ?: "",
     used = (m["used"] as? List<*>)?.mapNotNull { (it as? Number)?.toLong() } ?: emptyList(),
     history = (m["history"] as? List<*>)?.mapNotNull { h ->
         (h as? Map<*, *>)?.let { x -> val p = x["p"].dbl() ?: return@let null; PricePoint(x["m"].str(), x["t"].lng(), p) }

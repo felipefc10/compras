@@ -134,6 +134,7 @@ fun mergeFields(keep: Item, other: Item): Map<String, Any?> {
         "lastBought" to boughtRecently,
         // Packs counted by the latest purchase, so a receipt or put-away later doesn't add them twice.
         "lastBoughtQty" to listOf(keep, other).filter { boughtRecently - it.lastBought < 24 * 3600_000L }.sumOf { it.lastBoughtQty },
+        "lastBoughtBy" to (if (keep.lastBought >= other.lastBought) keep else other).lastBoughtBy,
         "snoozed" to false,
         "note" to listOf(keep.note, other.note).filter { it.isNotBlank() }.distinct().joinToString(" · "),
     )

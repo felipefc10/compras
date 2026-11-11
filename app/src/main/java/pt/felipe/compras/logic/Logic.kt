@@ -310,8 +310,20 @@ fun suggestStock(item: Item, now: Long): Int? {
     return kotlin.math.ceil(w - 0.05).toInt().coerceAtLeast(1)
 }
 
-/** Packs of this item already counted at home for its latest purchase ("Terminar compras" or a receipt in the last day). */
+/** Packs of this item already counted at home by the purchases of the last day ("Terminar compras", receipts, put-away). */
 fun alreadyCounted(item: Item, now: Long): Int = if (now - item.lastBought < 24 * 3600_000L) item.lastBoughtQty else 0
+
+/**
+ * What a receipt with [qty] packs of [item] adds at home, and how many packs then count as already bought.
+ * A receipt confirms the "Terminar compras" or put-away it belongs to (only the difference is added). Another
+ * receipt is another purchase, added in full. The same receipt read twice adds nothing.
+ */
+fun receiptAdds(item: Item, qty: Int, key: String, now: Long): Pair<Int, Int> = when {
+    now - item.lastBought >= 24 * 3600_000L -> qty to qty
+    item.lastBoughtBy == key -> 0 to item.lastBoughtQty
+    item.lastBoughtBy.startsWith("r:") -> qty to item.lastBoughtQty + qty
+    else -> (qty - item.lastBoughtQty) to qty
+}
 
 /** In "Arrumar compras", the [n]-th scan of an item adds a pack only beyond what the purchase already counted. */
 fun putAwayAdds(item: Item, n: Int, now: Long): Boolean = n > alreadyCounted(item, now)

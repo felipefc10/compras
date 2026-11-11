@@ -112,16 +112,15 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, onClose: () -
     // Open on the details, not the keyboard (focus would otherwise follow from the field that opened the sheet).
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focusMgr = androidx.compose.ui.platform.LocalFocusManager.current
-    val sink = remember { androidx.compose.ui.focus.FocusRequester() }
-    LaunchedEffect(item.id) { repeat(3) { delay(200); runCatching { sink.requestFocus() }; keyboard?.hide() } }
+    val quiet = quietOpen(item.id)
 
     AutoSave(name) { v -> val n = v.trim(); if (!removed && n.isNotEmpty() && n != current.name) vm.patch(item.id, mapOf("name" to n, "nameKey" to nameKey(n))) }
     AutoSave(qty) { v -> if (!removed) vm.patch(item.id, mapOf("qty" to v.trim())) }
     AutoSave(note) { v -> if (!removed) vm.patch(item.id, mapOf("note" to v.trim())) }
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = state, containerColor = p.surface) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
-            Box(Modifier.size(1.dp).focusRequester(sink).focusable())
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().then(quiet.touch)) {
+            Box(Modifier.size(1.dp).focusRequester(quiet.sink).focusable())
             Text(
                 item.name.uppercase(), fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = p.ink,
                 modifier = Modifier.padding(horizontal = 16.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,

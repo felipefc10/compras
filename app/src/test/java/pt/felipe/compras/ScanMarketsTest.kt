@@ -115,6 +115,29 @@ class ScanMarketsTest {
         assertEquals(had, pt.felipe.compras.logic.refreshEntry(had, "continente", Fake(emptyMap()), now = 99))
     }
 
+    @Test fun `another receipt is another purchase, the receipt of a finished cart is not`() {
+        val hour = 3600_000L
+        val now = 100 * hour
+        fun milk(qty: Int, by: String, at: Long) = Item(id = "m", name = "Leite", nameKey = "leite", stock = 6, lastBought = at, lastBoughtQty = qty, lastBoughtBy = by)
+        fun adds(i: Item, qty: Int, key: String, at: Long) = pt.felipe.compras.logic.receiptAdds(i, qty, key, at)
+        // "Terminar compras" counted 6, then its receipt: nothing more. The receipt says 5: one comes off.
+        assertEquals(0 to 6, adds(milk(6, "cart", now - hour), 6, "r:1", now))
+        assertEquals(-1 to 5, adds(milk(6, "cart", now - hour), 5, "r:1", now))
+        // A second receipt the same day is a new purchase, added in full; put-away then knows about all 8.
+        assertEquals(2 to 8, adds(milk(6, "r:1", now - hour), 2, "r:2", now))
+        // The same receipt read twice adds nothing.
+        assertEquals(0 to 6, adds(milk(6, "r:1", now - hour), 6, "r:1", now))
+        // Packs scanned in "Arrumar compras", then the receipt of that purchase.
+        assertEquals(1 to 3, adds(milk(2, "scan", now - hour), 3, "r:1", now))
+        // Yesterday's purchase has nothing to do with today's receipt.
+        assertEquals(4 to 4, adds(milk(6, "cart", now - 30 * hour), 4, "r:1", now))
+        // Two receipts with different lines have different keys.
+        val a = pt.felipe.compras.logic.parseReceipt(listOf("CONTINENTE", "LEITE MEIO GORDO 1L   5,40", "TOTAL   5,40"))
+        val b = pt.felipe.compras.logic.parseReceipt(listOf("CONTINENTE", "LEITE MEIO GORDO 1L   0,90", "TOTAL   0,90"))
+        assertEquals(pt.felipe.compras.logic.receiptKey(a), pt.felipe.compras.logic.receiptKey(a.copy()))
+        assertEquals(false, pt.felipe.compras.logic.receiptKey(a) == pt.felipe.compras.logic.receiptKey(b))
+    }
+
     @Test fun `a discount row written as DESC takes off the line above`() {
         val r = pt.felipe.compras.logic.parseReceipt(listOf("CONTINENTE", "LEITE MEIO GORDO 1L   5,40", "DESC. IMEDIATO   0,50", "DESCAFEINADO 250G   2,99", "TOTAL   7,89"))
         assertEquals(listOf(4.90, 2.99), r.lines.map { it.price })
