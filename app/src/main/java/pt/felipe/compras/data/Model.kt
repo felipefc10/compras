@@ -166,10 +166,13 @@ fun metaFrom(m: Map<String, Any?>?): ListMeta {
     return ListMeta(name = m["name"].str().ifEmpty { "Lista de compras" }, markets = markets ?: Seed.MARKETS)
 }
 
+private val MARKS = Regex("\\p{Mn}+")
+private val NOT_WORD = Regex("[^a-z0-9]+")
+
 /** Lower-case, accents removed, punctuation to spaces: "  Açúcar " == "acucar". */
 fun nameKey(name: String): String =
     java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFD)
-        .replace(Regex("\\p{Mn}+"), "")
+        .replace(MARKS, "")
         .lowercase()
-        .replace(Regex("[^a-z0-9]+"), " ")
+        .replace(NOT_WORD, " ")
         .trim()

@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -78,6 +79,9 @@ import pt.felipe.compras.logic.cartTotal
 import pt.felipe.compras.logic.eur
 import pt.felipe.compras.logic.findItems
 import pt.felipe.compras.logic.isLow
+import pt.felipe.compras.logic.lookAlikes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import pt.felipe.compras.logic.shelves
 
 /** What's at home: low items first, then by category, each with − count +. */
@@ -89,8 +93,15 @@ fun CasaPane(
     val p = LocalPalette.current
     val shelf = remember(snap.items) { shelves(snap.items) }
     val apart by vm.notSamePairs.collectAsState()
-    val lookAlike = remember(snap.items, apart) {
-        pt.felipe.compras.logic.lookAlikes(snap.items).firstOrNull { (a, b) -> setOf(a.id, b.id).sorted().joinToString("|") !in apart }
+    // Comparing every tracked name with every other is the costly part of this screen: it runs off the main
+    // thread and only when a name changes, not on every count.
+    val names = remember(snap.items) { snap.items.filter { it.stock != null }.map { it.id to it.name } }
+    val pairs by produceState(emptyList<Pair<String, String>>(), names) {
+        value = withContext(Dispatchers.Default) { lookAlikes(snap.items).map { (a, b) -> a.id to b.id } }
+    }
+    val lookAlike = remember(pairs, apart, snap.items) {
+        val byId = snap.items.associateBy { it.id }
+        pairs.firstOrNull { (a, b) -> listOf(a, b).sorted().joinToString("|") !in apart && a in byId && b in byId }?.let { (a, b) -> byId.getValue(a) to byId.getValue(b) }
     }
     Box(modifier.fillMaxHeight().background(p.bg)) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 120.dp)) {

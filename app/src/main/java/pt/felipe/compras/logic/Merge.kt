@@ -28,15 +28,25 @@ private val NOISE = setOf(
 )
 private val SIZE = Regex("""^\d+([.,]\d+)?(kg|g|gr|ml|cl|l|lt|un|x\d+)?$""")
 
+private val GLUE = Regex("[./,;:]")
+private val LETTER_DIGIT = Regex("""(?<=[a-z])(?=\d)""")
+// Every tap redraws the screens, and they compare names against each other: the same texts come back
+// thousands of times, so each is worked out once.
+private val coreCache = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, List<String>>()
+
 /** The words that say what a product is: abbreviations expanded, sizes, store brands and the [brand] dropped. */
 fun coreWords(text: String, brand: String = ""): List<String> {
+    coreCache[text to brand]?.let { return it }
     val drop = nameKey(brand).split(" ").filter { it.isNotEmpty() }.toSet()
     // "QJ.RAL.EMME200G" -> "qj ral emme 200g": receipts glue words with dots and sizes to names.
-    val spaced = nameKey(text.replace(Regex("[./,;:]"), " ")).replace(Regex("""(?<=[a-z])(?=\d)"""), " ")
-    return spaced.split(" ").asSequence()
+    val spaced = nameKey(text.replace(GLUE, " ")).replace(LETTER_DIGIT, " ")
+    val words = spaced.split(" ").asSequence()
         .map { ABBREV[it] ?: it }
         .filter { it.length > 1 && it !in NOISE && it !in drop && !SIZE.matches(it) && it.any(Char::isLetter) }
         .distinct().toList()
+    if (coreCache.size > 4000) coreCache.clear()
+    coreCache[text to brand] = words
+    return words
 }
 
 /** A generic item name for a product: "Queijo Emmental Fatias Continente 200g" -> "Queijo emmental fatias". */
