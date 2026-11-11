@@ -160,6 +160,7 @@ fun sameProduct(known: Product, results: List<Product>): Product? {
         val rs = packSize(r.size) ?: packSize(r.name)
         val sized = size != null && rs != null
         if (sized && (size!!.second != rs!!.second || abs(size.first - rs.first) > size.first * 0.02)) return@mapNotNull null
-        if (overlap < if (sized) 0.7 else 0.8) null else r to overlap
+        // One describing word of difference ("com aveia") is another product, even at the same size.
+        if (overlap < 0.8) null else r to overlap
     }.maxByOrNull { it.second }?.first
 }
