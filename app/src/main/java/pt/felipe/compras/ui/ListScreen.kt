@@ -154,7 +154,7 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
                 else { vm.dismissToast(); receiptRows = rows; receiptImage = null; receiptPdf = s.bytes; receiptFrom = "pdf"; receipt = r }
             } else {
                 val f = java.io.File(ctx.cacheDir, "receipts").apply { mkdirs() }.let { java.io.File(it, "partilhado.jpg") }
-                f.writeBytes(s.bytes)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { f.writeBytes(s.bytes) }
                 val uri = android.net.Uri.fromFile(f)
                 val rows = ocrRows(ctx, uri)
                 val r = pt.felipe.compras.logic.parseReceipt(rows)
@@ -244,11 +244,13 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     if (storeWeb) ContinenteFetch(
         amount = vm.lastShop?.takeIf { it.first == java.time.LocalDate.now().toString() }?.second,
         onPdf = { bytes, _ ->
-            val rows = pt.felipe.compras.logic.PdfText.rows(bytes)
-            val r = pt.felipe.compras.logic.parseReceipt(rows)
             storeWeb = false
-            if (r.lines.isEmpty()) vm.say("O talão não tem linhas de produtos que se consigam ler.")
-            else { receiptRows = rows; receiptImage = null; receiptPdf = bytes; receiptFrom = "cartao-continente"; receipt = if (r.store == null) r.copy(store = "continente") else r }
+            scope.launch {
+                val rows = pdfRows(ctx, bytes) // off the main thread
+                val r = pt.felipe.compras.logic.parseReceipt(rows)
+                if (r.lines.isEmpty()) vm.say("O talão não tem linhas de produtos que se consigam ler.")
+                else { receiptRows = rows; receiptImage = null; receiptPdf = bytes; receiptFrom = "cartao-continente"; receipt = if (r.store == null) r.copy(store = "continente") else r }
+            }
         },
         onClose = { storeWeb = false },
     )
@@ -676,11 +678,18 @@ fun ToastHost(vm: AppViewModel, modifier: Modifier) {
 @Composable
 fun PrimaryButton(label: String, small: Boolean = false, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val p = LocalPalette.current
+    // These buttons commit something (finish shopping, apply a receipt, create an item): a second tap that
+    // lands before the screen has changed must not commit it twice.
+    val lastTap = remember { longArrayOf(0L) }
+    val once = {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastTap[0] > 600) { lastTap[0] = now; onClick() }
+    }
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier.height(if (small) 40.dp else 48.dp).clip(RoundedCornerShape(if (small) 10.dp else 12.dp))
             .background(p.act.copy(alpha = if (enabled) 1f else 0.45f))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = once)
             .padding(horizontal = if (small) 12.dp else 18.dp),
     ) { Text(label, color = p.actInk, fontWeight = FontWeight.Bold, fontSize = if (small) 14.sp else 16.sp) }
 }

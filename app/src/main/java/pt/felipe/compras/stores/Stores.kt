@@ -78,14 +78,22 @@ class Stores(private val fetch: suspend (String) -> String = ::httpGet) : StoreA
     }
 
     override suspend fun search(store: String, query: String): List<Product> {
-        val url = searchUrl(store, query)
-        return parse(store, fetch(url)).filter { it.id.isNotEmpty() && it.name.isNotEmpty() && it.price != null }.take(30)
+        val html = fetch(searchUrl(store, query))
+        // Reading a page is heavy work, kept off the main thread. A store may show one product twice (a sponsored
+        // tile and the normal one): once is enough, and lists use the product id as their key.
+        return withContext(Dispatchers.Default) {
+            parse(store, html).filter { it.id.isNotEmpty() && it.name.isNotEmpty() && it.price != null }.distinctBy { it.id }.take(30)
+        }
     }
 
     override suspend fun price(url: String): PriceResult {
         val host = runCatching { URI(url).host }.getOrNull()
         val store = HOSTS.entries.firstOrNull { it.value == host }?.key ?: throw StoreException("Host not allowed: $host")
         val html = fetch(url)
+        return withContext(Dispatchers.Default) { priceFrom(store, html) }
+    }
+
+    private fun priceFrom(store: String, html: String): PriceResult {
         var p: Double? = null
         for (m in Regex("<script type=\"application/ld\\+json\">([\\s\\S]*?)</script>").findAll(html)) {
             val data = runCatching { Json.parseToJsonElement(m.groupValues[1].trim()) }.getOrNull() ?: continue

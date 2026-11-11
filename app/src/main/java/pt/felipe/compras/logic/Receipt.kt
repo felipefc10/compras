@@ -152,18 +152,24 @@ enum class Match { LEARNED, GUESS, NONE }
 data class Matched(val line: ReceiptLine, val item: Item?, val how: Match)
 
 /** Learned receipt names first (exact), then the item sharing the most words; otherwise unknown. */
-fun matchReceipt(r: Receipt, items: List<Item>): List<Matched> = r.lines.map { line ->
-    val key = nameKey(line.text)
-    items.firstOrNull { key in it.aliases }?.let { return@map Matched(line, it, Match.LEARNED) }
-    // Abbreviations expanded and glued words split ("ITM QJ.RAL.EMME200G" -> queijo ralado emme).
-    val words = coreWords(line.text).filter { it.length >= 3 }.toSet()
-    val best = items.map { it to score(it, words) }.filter { it.second > 0 }.maxByOrNull { it.second }
-    if (best != null && best.second >= 1.0) Matched(line, best.first, Match.GUESS) else Matched(line, null, Match.NONE)
+fun matchReceipt(r: Receipt, items: List<Item>): List<Matched> {
+    // Each item's own words are worked out once, not once per receipt line.
+    val known = items.map { item ->
+        val own = (item.nameKey.split(" ") + item.products.values.flatMap { e -> e.picks.flatMap { nameKey(it.name).split(" ") } })
+            .filter { it.length >= 3 }.toSet()
+        Triple(item, own, item.nameKey.split(" ").first())
+    }
+    return r.lines.map { line ->
+        val key = nameKey(line.text)
+        items.firstOrNull { key in it.aliases }?.let { return@map Matched(line, it, Match.LEARNED) }
+        // Abbreviations expanded and glued words split ("ITM QJ.RAL.EMME200G" -> queijo ralado emme).
+        val words = coreWords(line.text).filter { it.length >= 3 }.toSet()
+        val best = known.map { (item, own, first) -> item to score(own, first, words) }.filter { it.second > 0 }.maxByOrNull { it.second }
+        if (best != null && best.second >= 1.0) Matched(line, best.first, Match.GUESS) else Matched(line, null, Match.NONE)
+    }
 }
 
-private fun score(item: Item, words: Set<String>): Double {
-    val own = (item.nameKey.split(" ") + item.products.values.flatMap { e -> e.picks.flatMap { nameKey(it.name).split(" ") } })
-        .filter { it.length >= 3 }.toSet()
+private fun score(own: Set<String>, first: String, words: Set<String>): Double {
     var s = 0.0
     for (w in words) for (o in own) {
         if (w == o) { s += 1.0; break }
@@ -171,6 +177,5 @@ private fun score(item: Item, words: Set<String>): Double {
         if (w.length >= 3 && o.startsWith(w)) { s += 0.75; break }
     }
     // The item's own first word must be there, or the guess is too loose ("leite" in "chocolate de leite").
-    val first = item.nameKey.split(" ").first()
     return if (words.any { it == first || (it.length >= 3 && first.startsWith(it)) }) s else s * 0.4
 }

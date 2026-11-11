@@ -121,11 +121,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         observeJob?.cancel()
         _snap.value = null
         observeJob = viewModelScope.launch {
-            runCatching { ListRepo.signIn() }
-            repo.observe(id).collect { s ->
-                _snap.value = s
-                applyStockRule(s.items)
-                scheduleRefresh(s.items)
+            // Sign-in or the listener can fail (first start without internet): say so and keep trying,
+            // instead of staying on the opening screen for ever.
+            while (true) {
+                try {
+                    ListRepo.signIn()
+                    repo.observe(id).collect { s ->
+                        _snap.value = s
+                        applyStockRule(s.items)
+                        scheduleRefresh(s.items)
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (_snap.value == null) say("Sem ligação à lista. A tentar outra vez…")
+                }
+                delay(5_000)
             }
         }
     }
@@ -190,10 +201,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val finished: StateFlow<List<Restock>?> = _finished.asStateFlow()
     fun closeFinished() { _finished.value = null }
 
+    private var finishedOn: Snapshot? = null
+
     /** Ticked items leave the list; tracked items get the bought packs added to their stock. */
     fun finishShopping() {
+        // A second tap before the list has refreshed would count the same cart again.
+        val seen = _snap.value
+        if (seen === finishedOn) return
         val cart = items().filter { it.onList && it.inCart }
         if (cart.isEmpty()) return
+        finishedOn = seen
         val now = System.currentTimeMillis()
         val lines = restock(cart)
         repo.patchMany(id, lines.map { r ->
@@ -241,10 +258,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (changes.isNotEmpty()) repo.patchMany(id, changes)
     }
 
+    private val tapped = mutableMapOf<String, Pair<Long, Int>>() // item id -> (item version tapped on, sum of those taps)
+
     /** −1 / +1 at home. Counts are increments, so two phones tapping at once both count. */
     fun adjustStock(item: Item, delta: Int) {
-        val cur = item.stock ?: 0
+        // Fast taps arrive before the row has refreshed: count the ones already made on this same copy of
+        // the item, so the count can't go below zero and the message shows the right number.
+        val (version, sum) = tapped[item.id]?.takeIf { it.first == item.updatedAt } ?: (item.updatedAt to 0)
+        val cur = (item.stock ?: 0) + sum
         if (cur + delta < 0) return
+        tapped[item.id] = version to sum + delta
         val fields = mutableMapOf<String, Any?>("stock" to FieldValue.increment(delta.toLong()), "snoozed" to false)
         if (delta < 0) fields["used"] = (item.used + List(-delta) { System.currentTimeMillis() }).takeLast(40)
         patch(item.id, fields)

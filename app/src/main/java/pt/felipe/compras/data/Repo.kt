@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.tasks.await
 import java.security.SecureRandom
+import java.util.concurrent.Executors
+import kotlinx.coroutines.flow.conflate
 
 data class Snapshot(val meta: ListMeta, val items: List<Item>, val pendingWrites: Boolean = false, val fromCache: Boolean = false)
 
@@ -58,15 +60,25 @@ class ListRepo(private val db: FirebaseFirestore = FirebaseFirestore.getInstance
 
     fun observe(listId: String): Flow<Snapshot> {
         val meta = callbackFlow {
-            val reg = listDoc(listId).addSnapshotListener { s, _ -> if (s != null) trySend(metaFrom(s.data)) }
+            // An error ends the listener for good (no sign-in yet, no access): pass it on so the app can try again.
+            val reg = listDoc(listId).addSnapshotListener { s, e -> if (e != null) close(e) else if (s != null) trySend(metaFrom(s.data)) }
             awaitClose { reg.remove() }
         }
         val itemsFlow = callbackFlow {
-            val reg = items(listId).addSnapshotListener(MetadataChanges.INCLUDE) { s, _ ->
-                if (s != null) trySend(Triple(s.documents.map { itemFrom(it.id, it.data ?: emptyMap()) }, s.metadata.hasPendingWrites(), s.metadata.isFromCache))
+            // Read off the main thread, one snapshot at a time. An item that didn't change stays the very same
+            // object from one snapshot to the next, so a tap redraws its own row and not the whole screen.
+            val worker = Executors.newSingleThreadExecutor()
+            var last = emptyMap<String, Item>()
+            val reg = items(listId).addSnapshotListener(worker, MetadataChanges.INCLUDE) { s, e ->
+                if (e != null) close(e)
+                else if (s != null) {
+                    val list = s.documents.map { d -> itemFrom(d.id, d.data ?: emptyMap()).let { fresh -> last[d.id]?.takeIf { it == fresh } ?: fresh } }
+                    last = list.associateBy { it.id }
+                    trySend(Triple(list, s.metadata.hasPendingWrites(), s.metadata.isFromCache))
+                }
             }
-            awaitClose { reg.remove() }
-        }
+            awaitClose { reg.remove(); worker.shutdown() }
+        }.conflate()
         return combine(meta, itemsFlow) { m, (list, pending, cache) -> Snapshot(m, list, pending, cache) }
     }
 
