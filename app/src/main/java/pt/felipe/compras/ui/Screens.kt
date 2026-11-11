@@ -178,6 +178,8 @@ fun SettingsSheet(vm: AppViewModel, snap: Snapshot, onClose: () -> Unit) {
                 Text("Versão ${pt.felipe.compras.BuildConfig.VERSION_NAME}", color = p.ink, modifier = Modifier.weight(1f))
                 TextButton(onClick = { vm.checkUpdate(manual = true) }) { Text("Procurar atualização") }
             }
+            val updateNote by vm.updateNote.collectAsState()
+            updateNote?.let { Text(it, color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 6.dp)) }
             UpdateBanner(vm)
 
             SectionLabel("Talões", Modifier.padding(top = 18.dp, bottom = 4.dp))

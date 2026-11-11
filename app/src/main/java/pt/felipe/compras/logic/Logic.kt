@@ -6,6 +6,7 @@ import pt.felipe.compras.data.Mode
 import pt.felipe.compras.data.Product
 import pt.felipe.compras.data.Seed
 import pt.felipe.compras.data.nameKey
+import pt.felipe.compras.stores.BARCODE_SEARCH
 import pt.felipe.compras.stores.StoreApi
 import java.text.Collator
 import java.util.Locale
@@ -155,10 +156,13 @@ fun listTotal(sections: List<Pair<String, List<Item>>>, marketId: String?): Tota
 
 /** The item (and market) a scanned barcode belongs to, if it was linked before. Prefers the current market. */
 fun findByEan(items: List<Item>, ean: String, marketId: String?): Pair<Item, String>? {
-    if (ean.isBlank()) return null
-    val hits = items.flatMap { it.products.mapNotNull { (m, e) -> if (e.picks.any { p -> p.ean == ean } || e.best?.ean == ean) it to m else null } }
+    // Stores pad short codes with zeros ("0000080177173"), scanners don't ("80177173"; UPC-A lacks EAN-13's first 0).
+    val code = ean.trimStart('0')
+    if (code.isBlank()) return null
+    fun same(other: String?) = other != null && other.trimStart('0') == code
+    val hits = items.flatMap { it.products.mapNotNull { (m, e) -> if (e.picks.any { p -> same(p.ean) } || same(e.best?.ean)) it to m else null } }
     return hits.firstOrNull { it.second == marketId } ?: hits.firstOrNull()
-        ?: items.firstOrNull { ean in it.eans }?.let { it to (marketId ?: "") }
+        ?: items.firstOrNull { it.eans.any(::same) }?.let { it to (marketId ?: "") }
 }
 
 data class CartTotal(val sum: Double, val priced: Int, val missing: Int)
@@ -304,3 +308,31 @@ fun alreadyCounted(item: Item, now: Long): Int = if (now - item.lastBought < 24 
 
 /** In "Arrumar compras", the [n]-th scan of an item adds a pack only beyond what the purchase already counted. */
 fun putAwayAdds(item: Item, n: Int, now: Long): Boolean = n > alreadyCounted(item, now)
+
+/**
+ * The product with barcode [ean] as [store] sells it: found by barcode where the store's search takes one,
+ * otherwise the same brand and thing as [known] (what another store or Open Food Facts said the barcode is).
+ */
+suspend fun productAt(api: StoreApi, store: String, ean: String, known: Product?): Product? {
+    if (store in BARCODE_SEARCH) {
+        // Short barcodes (EAN-8) are kept with or without leading zeros, depending on the store.
+        val codes = listOf(ean, ean.padStart(13, '0'), ean.trimStart('0')).distinct()
+        val hit = codes.firstNotNullOfOrNull { api.search(store, it).firstOrNull() } ?: return null
+        // A search that doesn't know the code may answer with something else entirely.
+        val fits = known == null || coreWords(hit.name, hit.brand).any { it in coreWords(known.name, known.brand) }
+        return if (fits) hit.copy(ean = ean) else null
+    }
+    known ?: return null
+    val query = (coreWords(known.name, known.brand).take(3) + known.brand).joinToString(" ")
+    return sameProduct(known, api.search(store, query))?.copy(ean = ean)
+}
+
+/** Items whose name, learned receipt names or chosen products (name or brand) have every word of [query]. */
+fun findItems(items: List<Item>, query: String): List<Item> {
+    val words = nameKey(query).split(" ").filter { it.isNotEmpty() }
+    if (words.isEmpty()) return items
+    return items.filter { item ->
+        val text = (listOf(item.nameKey) + item.aliases + item.products.values.flatMap { e -> e.picks.map { nameKey(it.name + " " + it.brand) } }).joinToString(" ")
+        words.all { it in text }
+    }
+}

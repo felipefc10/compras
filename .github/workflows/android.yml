@@ -11,6 +11,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -46,4 +48,13 @@ jobs:
         run: |
           gh release create "v2.0.${{ github.run_number }}" "$RUNNER_TEMP/Compras.apk" \
             --title "Compras 2.0.${{ github.run_number }}" \
-            --notes "Build ${{ github.run_number }} from ${GITHUB_SHA::7}. On the phone: download Compras.apk and open it to install or update."
+            --notes "Build ${{ github.run_number }} from ${GITHUB_SHA::7}. Kept as a backup copy; the phones get it through Firebase App Distribution."
+
+      # Private delivery: only the Google accounts in the "casa" tester group can see or install the build.
+      - name: Send to the phones (Firebase App Distribution)
+        if: env.FIREBASE_TOKEN != ''
+        run: |
+          APP_ID=$(jq -r '.client[0].client_info.mobilesdk_app_id' app/google-services.json)
+          npx -y firebase-tools@13 appdistribution:distribute "$RUNNER_TEMP/Compras.apk" \
+            --app "$APP_ID" --groups casa \
+            --release-notes "$(git log -1 --pretty=%s)"

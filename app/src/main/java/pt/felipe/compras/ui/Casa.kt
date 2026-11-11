@@ -22,15 +22,19 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -72,13 +76,14 @@ import pt.felipe.compras.data.nameKey
 import pt.felipe.compras.logic.Restock
 import pt.felipe.compras.logic.cartTotal
 import pt.felipe.compras.logic.eur
+import pt.felipe.compras.logic.findItems
 import pt.felipe.compras.logic.isLow
 import pt.felipe.compras.logic.shelves
 
 /** What's at home: low items first, then by category, each with − count +. */
 @Composable
 fun CasaPane(
-    vm: AppViewModel, snap: Snapshot, modifier: Modifier, navPad: Boolean, onOpen: (String) -> Unit, onNew: (String, Boolean) -> Unit,
+    vm: AppViewModel, snap: Snapshot, modifier: Modifier, onOpen: (String) -> Unit, onNew: (String, Boolean) -> Unit,
     onScan: () -> Unit, onPutAway: () -> Unit, onReceipt: () -> Unit,
 ) {
     val p = LocalPalette.current
@@ -91,10 +96,7 @@ fun CasaPane(
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 120.dp)) {
             item(key = "head") {
                 Column(Modifier.statusBarsPadding().padding(horizontal = 16.dp).padding(top = 14.dp, bottom = 6.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("O que há em casa", color = p.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                        Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) { LocalScreenMenu.current() }
-                    }
+                    Text("O que há em casa", color = p.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 8.dp))
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.surface)) {
                         Box(Modifier.fillMaxWidth().height(6.dp).background(if (shelf.low.isEmpty()) p.ok else p.warn))
                         Column(Modifier.padding(16.dp)) {
@@ -151,7 +153,7 @@ fun CasaPane(
                 StockGroup(place, null, list, warn = false, vm, onOpen)
             }
         }
-        TrackBar(snap.items, Modifier.align(Alignment.BottomCenter), navPad, onScan) { text, existing ->
+        TrackBar(snap.items, Modifier.align(Alignment.BottomCenter), onScan, onOpen) { text, existing ->
             val known = existing ?: snap.items.firstOrNull { it.nameKey == nameKey(text) }
             if (known != null) vm.trackByName(known.name, known)?.let(onOpen) else if (text.isNotBlank()) onNew(text, true)
         }
@@ -272,37 +274,42 @@ private fun RoundButton(text: String, enabled: Boolean, label: String, onClick: 
     ) { Text(text, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = if (enabled) p.ink else p.line) }
 }
 
-/** "Controlar item…": pick an existing item or type a new one to start counting it. */
+/** "Procurar ou controlar…": find something at home and open it, or type a new one to start counting it. */
 @Composable
-private fun TrackBar(items: List<Item>, modifier: Modifier, navPad: Boolean, onScan: () -> Unit, onTrack: (String, Item?) -> Unit) {
+private fun TrackBar(items: List<Item>, modifier: Modifier, onScan: () -> Unit, onOpen: (String) -> Unit, onTrack: (String, Item?) -> Unit) {
     val p = LocalPalette.current
     var text by rememberSaveable { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
+    // One field finds what you have (by name, brand or receipt name) and starts tracking something new.
     val suggestions = remember(text, items) {
         val k = nameKey(text)
-        if (k.isEmpty()) emptyList() else {
-            val words = k.split(" ")
-            items.filter { it.stock == null && words.all { w -> it.nameKey.contains(w) } }
-                .sortedWith(compareByDescending<Item> { it.nameKey.startsWith(k) }.thenByDescending { it.lastBought }).take(6)
-        }
+        if (k.isEmpty()) emptyList() else findItems(items, text)
+            .sortedWith(compareByDescending<Item> { it.stock != null }.thenByDescending { it.nameKey.startsWith(k) }.thenByDescending { it.lastBought }).take(6)
     }
     fun submit() { if (text.isNotBlank()) { onTrack(text, null); text = "" } }
     Column(
         modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.3f to p.bg))
-            .then(if (navPad) Modifier.navigationBarsPadding() else Modifier).imePadding().padding(horizontal = 16.dp, vertical = 10.dp),
+            .imePadding().padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
             if (focused && suggestions.isNotEmpty()) Column(
                 Modifier.fillMaxWidth().padding(bottom = 8.dp).shadow(10.dp, RoundedCornerShape(14.dp))
-                    .background(p.surface, RoundedCornerShape(14.dp)).padding(6.dp),
+                    .background(p.surface, RoundedCornerShape(14.dp)).padding(6.dp)
+                    .heightIn(max = 300.dp).verticalScroll(rememberScrollState()),
             ) {
-                for (s in suggestions) Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onTrack(s.name, s); text = "" }
+                for (s in suggestions) Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                        .clickable { if (s.stock != null) onOpen(s.id) else onTrack(s.name, s); text = "" }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(s.name, fontWeight = FontWeight.Medium, color = p.ink)
-                    Text(s.category, fontSize = 13.sp, color = p.muted)
+                    Column(Modifier.weight(1f)) {
+                        Text(s.name, fontWeight = FontWeight.Medium, color = p.ink)
+                        Text(s.category, fontSize = 13.sp, color = p.muted)
+                    }
+                    if (s.stock != null) Text("em casa: ${s.stock}", color = if (isLow(s)) p.warn else p.ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    else Text("controlar", color = p.act, fontSize = 14.sp)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -318,11 +325,18 @@ private fun TrackBar(items: List<Item>, modifier: Modifier, navPad: Boolean, onS
                     keyboardActions = KeyboardActions(onDone = { submit() }),
                     modifier = Modifier.weight(1f).height(52.dp).shadow(6.dp, CircleShape).background(p.surface, CircleShape)
                         .border(1.dp, if (focused) p.act else p.line, CircleShape).onFocusChanged { focused = it.isFocused }
-                        .semantics { contentDescription = "Controlar item em casa" },
+                        .semantics { contentDescription = "Procurar em casa ou controlar item novo" },
                     decorationBox = { inner ->
-                        Box(Modifier.padding(horizontal = 18.dp), contentAlignment = Alignment.CenterStart) {
-                            if (text.isEmpty()) Text("Controlar item…", color = p.muted, fontSize = 17.sp)
-                            inner()
+                        Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Search, contentDescription = null, tint = p.muted, modifier = Modifier.size(20.dp))
+                            Box(Modifier.weight(1f).padding(start = 8.dp), contentAlignment = Alignment.CenterStart) {
+                                if (text.isEmpty()) Text("Procurar ou controlar…", color = p.muted, fontSize = 17.sp, maxLines = 1)
+                                inner()
+                            }
+                            if (text.isNotEmpty()) Box(
+                                Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) { text = "" }.semantics { contentDescription = "Limpar" },
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(Icons.Rounded.Close, contentDescription = null, tint = p.muted, modifier = Modifier.size(20.dp)) }
                         }
                     },
                 )
