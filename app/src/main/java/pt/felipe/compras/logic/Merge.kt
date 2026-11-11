@@ -3,8 +3,10 @@ package pt.felipe.compras.logic
 import pt.felipe.compras.data.Item
 import pt.felipe.compras.data.MarketEntry
 import pt.felipe.compras.data.Mode
+import pt.felipe.compras.data.Product
 import pt.felipe.compras.data.nameKey
 import pt.felipe.compras.data.toMap
+import kotlin.math.abs
 
 /*
  * One item = one thing at home, whatever the brand or market. "Queijo emmental" can be the Continente brand
@@ -125,4 +127,39 @@ fun mergeFields(keep: Item, other: Item): Map<String, Any?> {
         "snoozed" to false,
         "note" to listOf(keep.note, other.note).filter { it.isNotBlank() }.distinct().joinToString(" · "),
     )
+}
+
+/** Pack size in g, ml or units from "200 g", "0,2kg", "6x1L" (null when the text has none). */
+fun packSize(text: String): Pair<Double, String>? {
+    val m = Regex("""(?:(\d+)\s?x\s?)?(\d+(?:[.,]\d+)?)\s?(kg|gr|g|ml|cl|lt|l|un)\b""", RegexOption.IGNORE_CASE).find(text) ?: return null
+    val n = (m.groupValues[1].toIntOrNull() ?: 1) * m.groupValues[2].replace(',', '.').toDouble()
+    return when (m.groupValues[3].lowercase()) {
+        "kg" -> n * 1000 to "g"
+        "g", "gr" -> n to "g"
+        "l", "lt" -> n * 1000 to "ml"
+        "cl" -> n * 10 to "ml"
+        "ml" -> n to "ml"
+        else -> n to "un"
+    }
+}
+
+/**
+ * [known] among another store's search [results]: the same brand, the same describing words and, when both
+ * say it, the same pack size. Store-brand products therefore only match in their own store. Strict on purpose:
+ * a product left unassigned costs a tap, a wrong one shows the wrong price.
+ */
+fun sameProduct(known: Product, results: List<Product>): Product? {
+    val brand = nameKey(known.brand)
+    val words = coreWords(known.name, known.brand).toSet()
+    if (brand.isEmpty() || words.isEmpty()) return null
+    val size = packSize(known.size) ?: packSize(known.name)
+    return results.mapNotNull { r ->
+        if (nameKey(r.brand) != brand && !" ${nameKey(r.name)} ".contains(" $brand ")) return@mapNotNull null
+        val other = coreWords(r.name, known.brand).toSet()
+        val overlap = words.intersect(other).size.toDouble() / words.union(other).size
+        val rs = packSize(r.size) ?: packSize(r.name)
+        val sized = size != null && rs != null
+        if (sized && (size!!.second != rs!!.second || abs(size.first - rs.first) > size.first * 0.02)) return@mapNotNull null
+        if (overlap < if (sized) 0.7 else 0.8) null else r to overlap
+    }.maxByOrNull { it.second }?.first
 }

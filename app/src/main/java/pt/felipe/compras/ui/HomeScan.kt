@@ -70,7 +70,7 @@ fun LinkHomeSheet(vm: AppViewModel, ean: String, count: Int, items: List<Item>, 
         pool.filter { it.id != same?.id }
             .sortedWith(compareByDescending<Item> { pt.felipe.compras.logic.coreWords(it.name).count { w -> w in words } }.thenByDescending { it.stock != null }).take(8)
     }
-    fun link(item: Item) { vm.linkEan(item, ean); onLinked(item) }
+    fun link(item: Item) { vm.linkEan(item, ean); vm.assignMarkets(item.id, ean, product); onLinked(item) }
 
     ModalBottomSheet(onDismissRequest = { onLinked(null) }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
@@ -113,6 +113,7 @@ fun LinkHomeSheet(vm: AppViewModel, ean: String, count: Int, items: List<Item>, 
                 OutlinedTextField(newName, { newName = it }, singleLine = true, label = { Text("Nome do item") }, colors = fieldColors(), modifier = Modifier.weight(1f))
                 PrimaryButton("Criar", small = true, enabled = newName.isNotBlank()) {
                     val id = vm.createFromScan(newName, ean)
+                    vm.assignMarkets(id, ean, product)
                     onLinked(Item(id = id, name = newName.trim(), nameKey = nameKey(newName), stock = 0, eans = listOf(ean)))
                 }
             }

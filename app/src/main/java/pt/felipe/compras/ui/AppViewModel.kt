@@ -5,20 +5,26 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import pt.felipe.compras.data.Item
 import pt.felipe.compras.data.ListRepo
 import pt.felipe.compras.data.Market
 import pt.felipe.compras.data.MarketEntry
 import pt.felipe.compras.data.Mode
 import pt.felipe.compras.data.Product
+import pt.felipe.compras.data.Release
 import pt.felipe.compras.data.Snapshot
+import pt.felipe.compras.data.Updater
 import pt.felipe.compras.data.nameKey
 import pt.felipe.compras.data.toMap
 import com.google.firebase.firestore.FieldValue
@@ -30,6 +36,7 @@ import pt.felipe.compras.logic.plannedQty
 import pt.felipe.compras.logic.restock
 import pt.felipe.compras.logic.needsRefresh
 import pt.felipe.compras.logic.packQty
+import pt.felipe.compras.logic.productAt
 import pt.felipe.compras.logic.refreshEntry
 import pt.felipe.compras.stores.StoreApi
 import pt.felipe.compras.stores.Stores
@@ -69,34 +76,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _listId.value?.let(::open)
     }
 
-    /* ---------- app updates (GitHub releases) ---------- */
+    /* ---------- app updates (Firebase App Distribution) ---------- */
 
-    private val _update = MutableStateFlow<pt.felipe.compras.data.Release?>(null)
-    val update: StateFlow<pt.felipe.compras.data.Release?> = _update.asStateFlow()
-    private val _updating = MutableStateFlow<Float?>(null)
-    /** Download progress 0..1 while updating, else null. */
-    val updating: StateFlow<Float?> = _updating.asStateFlow()
+    private val _update = MutableStateFlow<Release?>(null)
+    /** A newer build than the one installed, when there is one. */
+    val update: StateFlow<Release?> = _update.asStateFlow()
+    private val _updateAlert = MutableStateFlow(false)
+    /** True while the "new version" alert should show (once per version). */
+    val updateAlert: StateFlow<Boolean> = _updateAlert.asStateFlow()
+    private val _updateNote = MutableStateFlow<String?>(null)
+    /** What "Procurar atualização" found, shown next to the button. */
+    val updateNote: StateFlow<String?> = _updateNote.asStateFlow()
     // After the update state above exists (init blocks run in order with the properties).
     init { checkUpdate() }
 
+    /** Looks for a newer build. By itself only once this phone is signed in; [manual] asks to sign in first. */
     fun checkUpdate(manual: Boolean = false) = viewModelScope.launch {
-        val r = pt.felipe.compras.data.Updater.check(pt.felipe.compras.BuildConfig.VERSION_CODE)
-        _update.value = r
-        if (manual) say(if (r == null) "Tens a versão mais recente (${pt.felipe.compras.BuildConfig.VERSION_NAME})" else "Há uma versão nova: ${r.name}")
+        if (!manual && !Updater.signedIn) return@launch
+        if (manual) _updateNote.value = "A procurar…"
+        runCatching { if (!Updater.signedIn) Updater.signIn(); Updater.check() }
+            .onSuccess { r ->
+                _update.value = r
+                _updateAlert.value = r != null && (manual || r.code != prefs.getLong("updateSeen", 0))
+                if (manual) _updateNote.value = if (r == null) "Tens a versão mais recente." else null
+            }
+            .onFailure { if (manual) _updateNote.value = "Não foi possível procurar. Entra com a conta Google convidada e tenta outra vez." }
     }
 
-    fun installUpdate() {
-        val rel = _update.value ?: return
-        val ctx = getApplication<Application>()
-        if (!pt.felipe.compras.data.Updater.canInstall(ctx)) { say("Permite instalar apps do Compras e toca outra vez em Atualizar"); return }
-        if (_updating.value != null) return
-        _updating.value = 0f
-        viewModelScope.launch {
-            runCatching { pt.felipe.compras.data.Updater.download(ctx, rel) { _updating.value = it } }
-                .onSuccess { pt.felipe.compras.data.Updater.install(ctx, it) }
-                .onFailure { say("Não foi possível descarregar a atualização. Tenta outra vez.") }
-            _updating.value = null
-        }
+    fun dismissUpdateAlert() {
+        _updateAlert.value = false
+        _update.value?.let { prefs.edit().putLong("updateSeen", it.code).apply() }
+    }
+
+    fun openUpdate() {
+        dismissUpdateAlert()
+        Updater.open(getApplication())
     }
 
     private fun open(id: String) {
@@ -296,6 +310,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun linkEan(item: Item, ean: String) {
         if (ean.isNotBlank() && ean !in item.eans) patch(item.id, mapOf("eans" to item.eans + ean))
+    }
+
+    /**
+     * After a barcode is linked at home: finds that product at every online market of the list and saves it
+     * there with today's price, so the item is ready to buy wherever the brand is sold.
+     */
+    fun assignMarkets(itemId: String, ean: String, known: Product?) = viewModelScope.launch {
+        val (byCode, byName) = _snap.value?.meta?.markets.orEmpty().filter { it.id in Stores.ONLINE }.partition { it.id in Stores.BARCODE }
+        suspend fun look(markets: List<Market>, like: Product?) =
+            markets.map { m -> async { m to runCatching { productAt(stores, m.id, ean, like) }.getOrNull() } }
+                .awaitAll().mapNotNull { (m, p) -> p?.let { m to it.copy(qty = packQty(it)) } }
+        // Stores that know barcodes first: what they call the product is the best name to look for in the others.
+        val exact = look(byCode, known)
+        val found = exact + look(byName, exact.firstOrNull()?.second ?: known)
+        // A new item reaches the snapshot a moment after it is saved.
+        val item = withTimeoutOrNull(5_000) { _snap.first { s -> s?.items?.any { it.id == itemId } == true } }
+            ?.items?.first { it.id == itemId } ?: return@launch
+        val now = System.currentTimeMillis()
+        val products = item.products.toMutableMap()
+        val at = mutableListOf<Market>()
+        for ((m, p) in found) {
+            val cur = products[m.id] ?: MarketEntry()
+            if (cur.mode == Mode.CHEAPEST) continue // "the cheapest" already covers every brand there
+            products[m.id] = cur.copy(picks = cur.picks.filter { it.id != p.id } + p, checkedAt = now)
+            at += m
+        }
+        if (at.isEmpty()) return@launch
+        patch(item.id, mapOf("products" to products.mapValues { it.value.toMap() }, "markets" to (item.markets + at.map { it.id }).distinct()))
+        say("${item.name}: à venda em ${at.joinToString(", ") { it.name }}")
     }
 
     /** A scan at home means one pack used up. Undo in the toast. An untracked item starts being tracked at 0. */

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.width
-import androidx.compose.ui.unit.Dp
 import pt.felipe.compras.logic.isLow
 import pt.felipe.compras.logic.plannedQty
 import pt.felipe.compras.logic.cartCount
@@ -39,6 +38,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -46,8 +46,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material.icons.rounded.VerticalSplit
 import androidx.compose.material.icons.rounded.Settings
@@ -55,9 +53,9 @@ import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import pt.felipe.compras.logic.cartTotal
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -91,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import kotlinx.coroutines.delay
 import pt.felipe.compras.data.Item
 import pt.felipe.compras.data.Market
@@ -176,33 +175,32 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     val tick: (Item) -> Unit = { if (vm.toggleCart(it)) pricePrompt = it.id }
     val lowCount = remember(snap.items) { snap.items.count(::isLow) }
     val ime = WindowInsets.isImeVisible
+    val hasUpdate = vm.update.collectAsState().value != null
 
-    Box(Modifier.fillMaxSize().background(p.bg)) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            // Inner screen: Lista / Lista + Casa / Casa. Cover screen: Lista / Casa.
-            val wide = maxWidth >= 600.dp
-            val view = if (!wide && tab == AppViewModel.TAB_BOTH) AppViewModel.TAB_LIST else tab
-            // No bottom bar: each screen's header has a ☰ menu to switch (Lista / Lado a lado / Casa) and open settings.
-            val menu: @Composable () -> Unit = { ScreenMenu(view, wide, lowCount, onTab = { vm.setTab(it) }, onSettings = { settings = true }) }
-            androidx.compose.runtime.CompositionLocalProvider(LocalScreenMenu provides menu) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(p.bg)) {
+        // Inner screen: Lista / Lista + Casa / Casa. Cover screen: Lista / Casa.
+        val wide = maxWidth >= 600.dp
+        val view = if (!wide && tab == AppViewModel.TAB_BOTH) AppViewModel.TAB_LIST else tab
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (view) {
                     AppViewModel.TAB_BOTH -> Row(Modifier.fillMaxSize()) {
-                        ListPane(vm, snap, market, Modifier.weight(1f), true, tick, onOpen = open, onSettings = { settings = true }, onScan = { scanning = true }, onNew = onNew)
+                        ListPane(vm, snap, market, Modifier.weight(1f), tick, onOpen = open, onScan = { scanning = true }, onNew = onNew)
                         Box(Modifier.fillMaxHeight().width(1.dp).background(p.line))
-                        // One menu is enough when both are on screen.
-                        androidx.compose.runtime.CompositionLocalProvider(LocalScreenMenu provides {}) {
-                            CasaPane(vm, snap, Modifier.weight(1f), true, onOpen = open, onNew = onNew, onScan = { homeScanning = true }, onPutAway = { putAway = true }, onReceipt = { receiptSource = true })
-                        }
+                        CasaPane(vm, snap, Modifier.weight(1f), onOpen = open, onNew = onNew, onScan = { homeScanning = true }, onPutAway = { putAway = true }, onReceipt = { receiptSource = true })
                     }
-                    AppViewModel.TAB_CASA -> CasaPane(vm, snap, Modifier.fillMaxSize(), true, onOpen = open, onNew = onNew, onScan = { homeScanning = true }, onPutAway = { putAway = true }, onReceipt = { receiptSource = true })
-                    else -> ListPane(vm, snap, market, Modifier.fillMaxSize(), true, tick, onOpen = open, onSettings = { settings = true }, onScan = { scanning = true }, onNew = onNew)
+                    AppViewModel.TAB_CASA -> CasaPane(vm, snap, Modifier.fillMaxSize(), onOpen = open, onNew = onNew, onScan = { homeScanning = true }, onPutAway = { putAway = true }, onReceipt = { receiptSource = true })
+                    else -> ListPane(vm, snap, market, Modifier.fillMaxSize(), tick, onOpen = open, onScan = { scanning = true }, onNew = onNew)
                 }
+                // Keeps scrolled content from showing through the transparent status bar.
+                Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(p.bg).align(Alignment.TopCenter))
+                ToastHost(vm, Modifier.align(Alignment.BottomCenter))
             }
-            // Keeps scrolled content from showing through the transparent status bar.
-            Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(p.bg).align(Alignment.TopCenter))
-            ToastHost(vm, Modifier.align(Alignment.BottomCenter), extra = 0.dp)
+            // The keyboard takes the bar's place while typing.
+            if (!ime) BottomBar(view, wide, lowCount, hasUpdate, onTab = { vm.setTab(it) }, onSettings = { settings = true })
         }
     }
+    UpdateAlert(vm)
 
     editing?.let { id ->
         val item = snap.items.firstOrNull { it.id == id }
@@ -289,8 +287,8 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
 
 @Composable
 private fun ListPane(
-    vm: AppViewModel, snap: Snapshot, market: Market?, modifier: Modifier, navPad: Boolean, tick: (Item) -> Unit,
-    onOpen: (String) -> Unit, onSettings: () -> Unit, onScan: () -> Unit, onNew: (String, Boolean) -> Unit,
+    vm: AppViewModel, snap: Snapshot, market: Market?, modifier: Modifier, tick: (Item) -> Unit,
+    onOpen: (String) -> Unit, onScan: () -> Unit, onNew: (String, Boolean) -> Unit,
 ) {
     val p = LocalPalette.current
     val markets = snap.meta.markets
@@ -310,7 +308,7 @@ private fun ListPane(
                 modifier = Modifier.fillMaxSize().widthIn(max = 1100.dp).align(Alignment.TopCenter),
             ) {
                 item(span = full, key = "header") {
-                    Header(markets, market, onPick = vm::setView, onSettings = onSettings)
+                    Header(markets, market, onPick = vm::setView)
                 }
                 item(span = full, key = "update") { UpdateBanner(vm) }
                 item(span = full, key = "sign") {
@@ -371,7 +369,7 @@ private fun ListPane(
                 }
             }
         }
-        AddBar(snap.items, markets, Modifier.align(Alignment.BottomCenter), navPad = navPad, onScan = onScan) { text, existing ->
+        AddBar(snap.items, markets, Modifier.align(Alignment.BottomCenter), onScan = onScan) { text, existing ->
             // Known items come straight back with their brands; a new name opens the new-item sheet.
             val known = existing ?: snap.items.firstOrNull { it.nameKey == nameKey(text) }
             if (known != null) vm.add(text, known) else if (text.isNotBlank()) onNew(text, false)
@@ -379,62 +377,65 @@ private fun ListPane(
     }
 }
 
-/** The ☰ button each screen's header shows: switch screens (and open settings) without a permanent bar. */
-val LocalScreenMenu = androidx.compose.runtime.staticCompositionLocalOf<@Composable () -> Unit> { {} }
-
 /**
- * Lista / Lado a lado (inner screen only) / Casa, plus Definições, in one menu. A dot on the button means
- * something at home is running low while you're not looking at Casa.
+ * The slim bar under every screen: Lista / Lado a lado (inner screen only) / Casa, and Definições.
+ * Casa carries the count of things running low; the gear carries a dot when a new version is out.
  */
 @Composable
-fun ScreenMenu(tab: Int, wide: Boolean, low: Int, onTab: (Int) -> Unit, onSettings: () -> Unit) {
+private fun BottomBar(tab: Int, wide: Boolean, low: Int, update: Boolean, onTab: (Int) -> Unit, onSettings: () -> Unit) {
     val p = LocalPalette.current
-    var open by remember { mutableStateOf(false) }
-    val dot = low > 0 && tab != AppViewModel.TAB_CASA
-    Box {
-        IconButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "Menu" + if (dot) ", $low a acabar em casa" else "" }) {
-            Box {
-                Icon(Icons.Rounded.Menu, null, tint = p.ink)
-                if (dot) Box(Modifier.align(Alignment.TopEnd).size(9.dp).background(p.warn, CircleShape).border(1.5.dp, p.bg, CircleShape))
-            }
-        }
-        androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }, containerColor = p.surface) {
+    Column(Modifier.fillMaxWidth().background(p.surface), horizontalAlignment = Alignment.CenterHorizontally) {
+        HorizontalDivider(color = p.line)
+        Row(
+            Modifier.navigationBarsPadding().widthIn(max = 560.dp).fillMaxWidth().height(48.dp).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             @Composable
-            fun entry(id: Int, label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, extra: String? = null) {
+            fun tab(id: Int, label: String, icon: ImageVector, badge: Int = 0) {
                 val on = tab == id
-                androidx.compose.material3.DropdownMenuItem(
-                    text = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(label, color = p.ink, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal)
-                            if (extra != null) Text("  $extra", color = p.warn, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        }
-                    },
-                    leadingIcon = { Icon(icon, null, tint = if (on) p.ink else p.muted) },
-                    trailingIcon = { if (on) Icon(Icons.Rounded.Check, null, tint = p.ok) },
-                    onClick = { open = false; onTab(id) },
-                )
+                val fill by animateColorAsState(if (on) p.ink else Color.Transparent, label = "tab")
+                val ink = if (on) p.surface else p.muted
+                Box(
+                    Modifier.weight(1f).fillMaxHeight().selectable(on, role = Role.Tab) { onTab(id) }
+                        .semantics { contentDescription = label + if (badge > 0) ", $badge a acabar" else "" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 3.dp).height(36.dp).background(fill, CircleShape),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(icon, null, tint = ink, modifier = Modifier.size(19.dp))
+                        Text(
+                            label.uppercase(), color = ink, fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp,
+                            letterSpacing = 0.8.sp, maxLines = 1, modifier = Modifier.padding(start = 7.dp),
+                        )
+                        if (badge > 0) Text(
+                            "$badge", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, lineHeight = 12.sp,
+                            modifier = Modifier.padding(start = 7.dp).background(p.warn, CircleShape).padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
             }
-            entry(AppViewModel.TAB_LIST, "Lista", Icons.Rounded.ShoppingCart)
-            if (wide) entry(AppViewModel.TAB_BOTH, "Lado a lado", Icons.Rounded.VerticalSplit)
-            entry(AppViewModel.TAB_CASA, "Casa", Icons.Rounded.Home, extra = if (low > 0) "$low a acabar" else null)
-            HorizontalDivider(color = p.line)
-            androidx.compose.material3.DropdownMenuItem(
-                text = { Text("Definições", color = p.ink) },
-                leadingIcon = { Icon(Icons.Rounded.Settings, null, tint = p.muted) },
-                onClick = { open = false; onSettings() },
-            )
+            tab(AppViewModel.TAB_LIST, "Lista", Icons.Rounded.ShoppingCart)
+            if (wide) tab(AppViewModel.TAB_BOTH, "Lado a lado", Icons.Rounded.VerticalSplit)
+            tab(AppViewModel.TAB_CASA, "Casa", Icons.Rounded.Home, badge = if (tab == AppViewModel.TAB_LIST) low else 0)
+            Box(
+                Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSettings)
+                    .semantics { contentDescription = "Definições" + if (update) ", há uma versão nova" else "" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Settings, null, tint = p.muted, modifier = Modifier.size(22.dp))
+                if (update) Box(Modifier.align(Alignment.TopEnd).padding(11.dp).size(9.dp).background(p.act, CircleShape).border(1.5.dp, p.surface, CircleShape))
+            }
         }
     }
 }
 
 @Composable
-private fun Header(markets: List<Market>, market: Market?, onPick: (String?) -> Unit, onSettings: () -> Unit) {
+private fun Header(markets: List<Market>, market: Market?, onPick: (String?) -> Unit) {
     val p = LocalPalette.current
     Column(Modifier.statusBarsPadding().padding(top = 6.dp, bottom = 6.dp)) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Onde estás?", color = p.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            LocalScreenMenu.current()
-        }
+        Text("Onde estás?", color = p.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 16.dp))
         Row(
             Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -571,7 +572,7 @@ fun ItemRow(item: Item, markets: List<Market>, view: String?, done: Boolean, onT
 }
 
 @Composable
-private fun AddBar(items: List<Item>, markets: List<Market>, modifier: Modifier, navPad: Boolean = true, onScan: () -> Unit, onAdd: (String, Item?) -> Unit) {
+private fun AddBar(items: List<Item>, markets: List<Market>, modifier: Modifier, onScan: () -> Unit, onAdd: (String, Item?) -> Unit) {
     val p = LocalPalette.current
     var text by rememberSaveable { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
@@ -589,7 +590,7 @@ private fun AddBar(items: List<Item>, markets: List<Market>, modifier: Modifier,
     Column(
         modifier.fillMaxWidth()
             .background(Brush.verticalGradient(0f to Color.Transparent, 0.3f to p.bg))
-            .then(if (navPad) Modifier.navigationBarsPadding() else Modifier).imePadding()
+            .imePadding()
             .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -655,14 +656,14 @@ private fun remembered(it: Item, markets: List<Market>): String = it.products.en
 }.take(2).joinToString(", ")
 
 @Composable
-fun ToastHost(vm: AppViewModel, modifier: Modifier, extra: Dp = 0.dp) {
+fun ToastHost(vm: AppViewModel, modifier: Modifier) {
     val p = LocalPalette.current
     val toast by vm.toast.collectAsState()
     val t = toast ?: return
     LaunchedEffect(t.id) { delay(4500); vm.dismissToast() }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.navigationBarsPadding().imePadding().padding(bottom = 84.dp + extra, start = 16.dp, end = 16.dp)
+        modifier = modifier.imePadding().padding(bottom = 84.dp, start = 16.dp, end = 16.dp)
             .widthIn(max = 560.dp).clip(RoundedCornerShape(12.dp)).background(p.ink).padding(start = 16.dp, end = 6.dp)
             .heightIn(min = 48.dp),
     ) {
@@ -709,25 +710,36 @@ fun Stepper(n: Int, onChange: (Int) -> Unit, label: String, min: Int = 0) {
     }
 }
 
-/** "Nova versão" card: one tap downloads and opens Android's installer. */
+/** "Nova versão" card: one tap opens App Tester on the new build. */
 @Composable
 fun UpdateBanner(vm: AppViewModel) {
     val p = LocalPalette.current
     val rel by vm.update.collectAsState()
-    val progress by vm.updating.collectAsState()
     val r = rel ?: return
     Row(
         Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.act)
-            .clickable(role = Role.Button) { vm.installUpdate() }.padding(horizontal = 16.dp, vertical = 12.dp),
+            .clickable(role = Role.Button) { vm.openUpdate() }.padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text("Nova versão: ${r.name}", color = p.actInk, fontWeight = FontWeight.Bold)
-            Text(
-                progress?.let { "A descarregar… ${(it * 100).toInt()}%" } ?: "Toca para atualizar. A lista e os dados ficam.",
-                color = p.actInk.copy(alpha = 0.85f), fontSize = 13.sp,
-            )
+            Text("Toca para atualizar. A lista e os dados ficam.", color = p.actInk.copy(alpha = 0.85f), fontSize = 13.sp)
         }
-        Text(if (progress == null) "ATUALIZAR" else "", color = p.actInk, fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+        Text("ATUALIZAR", color = p.actInk, fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
     }
+}
+
+/** The alert when a newer version is out. "Depois" keeps quiet until the next version; the card stays. */
+@Composable
+fun UpdateAlert(vm: AppViewModel) {
+    val show by vm.updateAlert.collectAsState()
+    val rel by vm.update.collectAsState()
+    val r = rel?.takeIf { show } ?: return
+    AlertDialog(
+        onDismissRequest = { vm.dismissUpdateAlert() },
+        title = { Text("Há uma versão nova") },
+        text = { Text("Compras ${r.name} está pronta a instalar. A lista e os dados ficam como estão.") },
+        confirmButton = { TextButton(onClick = { vm.openUpdate() }) { Text("Atualizar") } },
+        dismissButton = { TextButton(onClick = { vm.dismissUpdateAlert() }) { Text("Depois") } },
+    )
 }
