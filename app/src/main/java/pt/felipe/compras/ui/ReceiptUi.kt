@@ -80,7 +80,8 @@ import pt.felipe.compras.logic.parseReceipt
 import java.io.File
 
 /** Reads the text of a receipt photo on the phone, one printed row per line (description and price joined). */
-suspend fun ocrRows(ctx: Context, uri: Uri): List<String> = ocrRows(InputImage.fromFilePath(ctx, uri))
+suspend fun ocrRows(ctx: Context, uri: Uri): List<String> =
+    ocrRows(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { InputImage.fromFilePath(ctx, uri) }) // decoding a photo is slow
 
 suspend fun ocrRows(image: InputImage): List<String> {
     val text = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image).await()
@@ -168,7 +169,7 @@ fun rememberReceiptInput(onText: (List<String>, Uri) -> Unit, onPdf: (List<Strin
     val photoUri = remember { FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", photo) }
     fun read(uri: Uri) = scope.launch {
         runCatching { ocrRows(ctx, uri) }.onSuccess { if (it.isEmpty()) onError("Não se leu texto. Tenta uma foto mais nítida e direita.") else onText(it, uri) }
-            .onFailure { onError("Não foi possível ler a imagem.") }
+            .onFailure { if (it !is kotlinx.coroutines.CancellationException) onError("Não foi possível ler a imagem.") }
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) read(photoUri) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) read(uri) }

@@ -20,7 +20,7 @@ private val SKIP = listOf(
 )
 /** VAT class printed before a product: "(C) ", "C) ", "NS ". */
 private val VAT_MARK = Regex("""^(?:\(?[A-Z]\)|NS)\s+""")
-private val DISCOUNT = listOf("desconto", "poupanca", "promocao", "oferta", "desc.")
+private val DISCOUNT = listOf("desconto", "poupanca", "promocao", "oferta", "desc ")
 private val STORES = listOf(
     "continente" to listOf("continente", "modelo continente", "sonae"),
     "pingodoce" to listOf("pingo doce", "pingodoce"),

@@ -83,7 +83,10 @@ fun packQty(p: Product): Double? = p.qty ?: if (p.price != null && p.unitPrice !
 /** Re-checks prices for one market entry. Unreachable stores keep the previous price. */
 suspend fun refreshEntry(entry: MarketEntry, marketId: String, api: StoreApi, now: Long = System.currentTimeMillis()): MarketEntry {
     if (entry.mode == Mode.CHEAPEST) {
-        val best = runCatching { cheapestOf(api.search(marketId, entry.term), entry.filter) }.getOrElse { return entry }
+        val found = runCatching { api.search(marketId, entry.term) }.getOrElse { return entry }
+        // No results at all is a page that didn't read (or a changed site), not "nothing is sold": keep the price.
+        if (found.isEmpty()) return entry
+        val best = cheapestOf(found, entry.filter)
         return entry.copy(best = best, checkedAt = now)
     }
     val picks = entry.picks.map { p ->
@@ -271,7 +274,8 @@ class PutAway(private val gapMs: Long = 1500) {
     fun markAdded(itemId: String) { added[itemId] = (added[itemId] ?: 0) + 1 }
     val unknown = linkedMapOf<String, Int>()   // barcode -> packs
     fun accept(ean: String, now: Long): Boolean {
-        if (ean == last && now - lastAt < gapMs) return false
+        // The same pack still in view is one scan, however long it stays there: the window restarts on every sighting.
+        if (ean == last && now - lastAt < gapMs) { lastAt = now; return false }
         last = ean; lastAt = now
         return true
     }

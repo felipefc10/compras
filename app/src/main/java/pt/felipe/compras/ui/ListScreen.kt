@@ -100,6 +100,7 @@ import pt.felipe.compras.logic.displayPrice
 import pt.felipe.compras.logic.eur
 import pt.felipe.compras.logic.groupItems
 import pt.felipe.compras.logic.listTotal
+import androidx.compose.runtime.key
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -295,6 +296,15 @@ private fun ListPane(
     val p = LocalPalette.current
     val markets = snap.meta.markets
     val groups = remember(snap.items, market) { groupItems(snap.items, market?.id) }
+    // Where the rows sit: a ticked row stays where it is for a moment before it moves to the cart.
+    val placed = settledItems(snap.items, shown = { it.onList }, place = { it.inCart })
+    val rows = remember(placed, snap.items, market) {
+        if (placed === snap.items) groups else {
+            val fresh = snap.items.associateBy { it.id }
+            fun now(list: List<Item>) = list.mapNotNull { fresh[it.id] }
+            groupItems(placed, market?.id).let { g -> g.copy(sections = g.sections.map { (c, l) -> c to now(l) }, elsewhere = now(g.elsewhere), cart = now(g.cart)) }
+        }
+    }
     val total = remember(groups, market) { listTotal(groups.sections, market?.id) }
     val cartTotal = remember(groups, market) { cartTotal(groups.cart, market?.id) }
     val signColor by animateColorAsState(market?.let { Color(it.color) } ?: p.ink, label = "sign")
@@ -316,13 +326,13 @@ private fun ListPane(
                 item(span = full, key = "sign") {
                     Sign(market?.name ?: "Todos os mercados", signColor, groups.mainCount, total.sum, total.priced, wide)
                 }
-                for ((cat, list) in groups.sections) {
+                for ((cat, list) in rows.sections) {
                     item(key = "cat-$cat") {
-                        Group(cat, list, markets, market?.id, wide, dim = false, done = false, onToggle = tick, onOpen = { onOpen(it.id) }, onQty = qty)
+                        Group(cat, list, markets, market?.id, wide, dim = false, onToggle = tick, onOpen = { onOpen(it.id) }, onQty = qty)
                     }
                 }
-                if (groups.elsewhere.isNotEmpty()) item(span = full, key = "elsewhere") {
-                    Group("Também há aqui, mas preferes outro mercado", groups.elsewhere, markets, market?.id, wide, dim = true, done = false, onToggle = tick, onOpen = { onOpen(it.id) }, onQty = qty)
+                if (rows.elsewhere.isNotEmpty()) item(span = full, key = "elsewhere") {
+                    Group("Também há aqui, mas preferes outro mercado", rows.elsewhere, markets, market?.id, wide, dim = true, onToggle = tick, onOpen = { onOpen(it.id) }, onQty = qty)
                 }
                 if (market != null && groups.hidden > 0) item(span = full, key = "hidden") {
                     Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -333,7 +343,7 @@ private fun ListPane(
                         TextButton(onClick = { vm.setView(null) }) { Text("Ver todos") }
                     }
                 }
-                if (groups.mainCount == 0 && groups.elsewhere.isEmpty() && groups.cart.isEmpty()) item(span = full, key = "empty") {
+                if (rows.mainCount == 0 && rows.elsewhere.isEmpty() && rows.cart.isEmpty() && groups.cart.isEmpty()) item(span = full, key = "empty") {
                     Column(
                         Modifier.padding(16.dp).fillMaxWidth()
                             .border(2.dp, p.line, RoundedCornerShape(14.dp)).padding(20.dp),
@@ -345,7 +355,7 @@ private fun ListPane(
                         )
                     }
                 }
-                if (groups.cart.isNotEmpty()) item(span = full, key = "cart") {
+                if (groups.cart.isNotEmpty() || rows.cart.isNotEmpty()) item(span = full, key = "cart") {
                     Column(Modifier.padding(top = 14.dp)) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = if (wide) 8.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -361,10 +371,12 @@ private fun ListPane(
                             PrimaryButton("Terminar compras", small = true) { vm.finishShopping() }
                         }
                         Spacer(Modifier.height(6.dp))
-                        Card(wide) {
-                            groups.cart.forEachIndexed { i, it ->
-                                if (i > 0) HorizontalDivider(color = p.line)
-                                ItemRow(it, markets, market?.id, done = true, onToggle = { tick(it) }, onOpen = { onOpen(it.id) }, onQty = { n -> qty(it, n) })
+                        if (rows.cart.isNotEmpty()) Card(wide) {
+                            rows.cart.forEachIndexed { i, it ->
+                                key(it.id) {
+                                    if (i > 0) HorizontalDivider(color = p.line)
+                                    ItemRow(it, markets, market?.id, done = it.inCart, onToggle = { tick(it) }, onOpen = { onOpen(it.id) }, onQty = { n -> qty(it, n) })
+                                }
                             }
                         }
                     }
@@ -510,7 +522,7 @@ private fun Card(wide: Boolean, content: @Composable () -> Unit) {
 
 @Composable
 private fun Group(
-    title: String, list: List<Item>, markets: List<Market>, view: String?, wide: Boolean, dim: Boolean, done: Boolean,
+    title: String, list: List<Item>, markets: List<Market>, view: String?, wide: Boolean, dim: Boolean,
     onToggle: (Item) -> Unit, onOpen: (Item) -> Unit, onQty: (Item, Int) -> Unit,
 ) {
     val p = LocalPalette.current
@@ -518,8 +530,11 @@ private fun Group(
         SectionLabel(title, Modifier.padding(horizontal = if (wide) 8.dp else 16.dp).padding(bottom = 6.dp))
         Card(wide) {
             list.forEachIndexed { i, it ->
-                if (i > 0) HorizontalDivider(color = p.line)
-                ItemRow(it, markets, view, done, onToggle = { onToggle(it) }, onOpen = { onOpen(it) }, onQty = { n -> onQty(it, n) })
+                // Keyed by item, so a row's own state never slides onto its neighbour when rows come and go.
+                key(it.id) {
+                    if (i > 0) HorizontalDivider(color = p.line)
+                    ItemRow(it, markets, view, done = it.inCart, onToggle = { onToggle(it) }, onOpen = { onOpen(it) }, onQty = { n -> onQty(it, n) })
+                }
             }
         }
     }

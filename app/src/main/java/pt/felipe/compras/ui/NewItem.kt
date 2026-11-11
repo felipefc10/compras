@@ -107,6 +107,7 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
         delay(if (results == null) 0 else 600)
         loading = true; error = null
         val r = runCatching { vm.stores.search(m.id, name.trim()) }
+        (r.exceptionOrNull() as? kotlinx.coroutines.CancellationException)?.let { throw it } // typing again is not an error
         r.onSuccess { results = it; if (choice is Choice.Pick) choice = Choice.NameOnly }
             .onFailure { error = "Não foi possível pesquisar no ${m.name}." }
         loading = false

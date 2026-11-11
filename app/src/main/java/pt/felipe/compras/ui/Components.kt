@@ -33,6 +33,13 @@ import pt.felipe.compras.data.Item
 import pt.felipe.compras.data.Market
 import pt.felipe.compras.logic.Price
 import java.util.Locale
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 
 /** Shelf-label outline: square right side, pointed left edge. */
 private object TagShape : Shape {
@@ -132,4 +139,23 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
         style = TextStyle(fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, letterSpacing = 1.2.sp, color = LocalPalette.current.muted),
         modifier = modifier,
     )
+}
+
+/**
+ * The items used to decide where rows sit. A tap that only moves a row (ticked into the cart, dropped below its
+ * minimum) keeps the old placement for a moment, so a second tap lands on the same row; rows that appear or
+ * disappear follow [items] at once. [shown] says whether an item has a row, [place] where the row sits.
+ * The rows themselves are always drawn from the latest items.
+ */
+@Composable
+fun settledItems(items: List<Item>, shown: (Item) -> Boolean, place: (Item) -> Any?): List<Item> {
+    var held by remember { mutableStateOf(items) }
+    val sameRows = held.size == items.size && held.indices.all { held[it].id == items[it].id && shown(held[it]) == shown(items[it]) }
+    val moved = sameRows && held.indices.any { shown(items[it]) && place(held[it]) != place(items[it]) }
+    if (!moved) {
+        if (held !== items) SideEffect { held = items }
+        return items
+    }
+    LaunchedEffect(items) { delay(1200); held = items }
+    return held
 }

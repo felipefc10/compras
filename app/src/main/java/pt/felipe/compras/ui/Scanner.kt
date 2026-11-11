@@ -135,8 +135,10 @@ private fun CameraPreview(continuous: Boolean, onCode: (String) -> Unit) {
         )
         var reported = false
         var lastAt = 0L
+        var disposed = false // closed before the camera was ready: don't switch it on afterwards
         val providerFuture = ProcessCameraProvider.getInstance(ctx)
         providerFuture.addListener({
+            if (disposed) return@addListener
             val provider = providerFuture.get()
             val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
             val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
@@ -147,7 +149,7 @@ private fun CameraPreview(continuous: Boolean, onCode: (String) -> Unit) {
                     .addOnSuccessListener { codes ->
                         val code = codes.firstNotNullOfOrNull { it.rawValue?.takeIf { v -> v.length >= 8 && v.all(Char::isDigit) } }
                         val now = System.currentTimeMillis()
-                        if (code != null && !reported && now - lastAt > 300) {
+                        if (code != null && !reported && !disposed && now - lastAt > 300) {
                             if (!continuous) reported = true
                             lastAt = now
                             ContextCompat.getMainExecutor(ctx).execute { latest(code) }
@@ -161,7 +163,8 @@ private fun CameraPreview(continuous: Boolean, onCode: (String) -> Unit) {
             }
         }, ContextCompat.getMainExecutor(ctx))
         onDispose {
-            runCatching { providerFuture.get().unbindAll() }
+            disposed = true
+            if (providerFuture.isDone) runCatching { providerFuture.get().unbindAll() }
             scanner.close()
             executor.shutdown()
         }
