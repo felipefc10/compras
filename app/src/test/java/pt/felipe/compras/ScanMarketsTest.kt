@@ -48,6 +48,9 @@ class ScanMarketsTest {
         // Same brand and size, another variety.
         val lactose = Product(id = "l", name = "Leite UHT Meio Gordo sem Lactose Mimosa", brand = "Mimosa", size = "1 lt")
         assertNull(sameProduct(lactose, listOf(Product(id = "m", name = "Leite UHT Meio Gordo Bem Especial Cálcio Mimosa", brand = "Mimosa", size = "1 L"))))
+        // One describing word of difference is another product.
+        val oats = Product(id = "o", name = "Massa Esparguete Integral com Aveia Milaneza", brand = "Milaneza", size = "500 gr")
+        assertNull(sameProduct(oats, listOf(Product(id = "p", name = "Massa Esparguete Integral Milaneza", brand = "Milaneza", size = "0.5 Kg"))))
         // Only the store's own brand there: nothing to assign.
         assertNull(sameProduct(president, results.take(1)))
         // A store-brand product never matches elsewhere.
