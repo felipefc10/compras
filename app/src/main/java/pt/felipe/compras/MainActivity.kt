@@ -22,6 +22,10 @@ import pt.felipe.compras.ui.Display
 import pt.felipe.compras.ui.ListScreen
 import pt.felipe.compras.ui.LocalPalette
 import pt.felipe.compras.ui.Onboarding
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
@@ -59,9 +63,12 @@ class MainActivity : ComponentActivity() {
             else -> null
         } ?: return
         val type = intent.type ?: contentResolver.getType(uri) ?: ""
-        val bytes = runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
-        if (bytes == null || bytes.size > 15_000_000) { vm.say("Não foi possível abrir o ficheiro partilhado."); return }
-        vm.shareReceipt(bytes, isPdf = type.contains("pdf") || bytes.take(4).toByteArray().decodeToString() == "%PDF")
         setIntent(android.content.Intent(intent).setAction(android.content.Intent.ACTION_MAIN)) // not again on rotation
+        // Read off the main thread: a large PDF from another app can take a moment.
+        lifecycleScope.launch {
+            val bytes = withContext(Dispatchers.IO) { runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull() }
+            if (bytes == null || bytes.size > 15_000_000) { vm.say("Não foi possível abrir o ficheiro partilhado."); return@launch }
+            vm.shareReceipt(bytes, isPdf = type.contains("pdf") || bytes.take(4).toByteArray().decodeToString() == "%PDF")
+        }
     }
 }

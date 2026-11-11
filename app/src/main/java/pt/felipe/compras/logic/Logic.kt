@@ -135,9 +135,11 @@ fun groupItems(items: List<Item>, marketId: String?): Groups {
     return Groups(sections, elsewhere.sortedWith(byName), hidden, cart)
 }
 
+private val LEADING_NUMBER = Regex("^\\d+(\\.\\d+)?")
+
 /** "2" -> 2, "1,5 kg" -> 1.5; empty, text or sizes like "500" count as 1. */
 fun qtyNumber(qty: String): Double {
-    val n = qty.trim().replace(',', '.').let { Regex("^\\d+(\\.\\d+)?").find(it)?.value?.toDoubleOrNull() }
+    val n = qty.trim().replace(',', '.').let { LEADING_NUMBER.find(it)?.value?.toDoubleOrNull() }
     return if (n != null && n > 0 && n < 100) n else 1.0
 }
 
@@ -148,7 +150,8 @@ fun listTotal(sections: List<Pair<String, List<Item>>>, marketId: String?): Tota
     var priced = 0
     for ((_, list) in sections) for (it in list) {
         val p = displayPrice(it, marketId) ?: continue
-        sum += p.price * qtyNumber(it.qty)
+        // The same number of packs the row shows: the plan for things tracked at home, else the typed quantity.
+        sum += p.price * if (it.stock != null && it.minStock > 0) plannedQty(it).toDouble() else qtyNumber(it.qty)
         priced++
     }
     return Total(round(sum * 100) / 100, priced)

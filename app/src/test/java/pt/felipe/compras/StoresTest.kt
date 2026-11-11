@@ -79,4 +79,12 @@ class StoresTest {
         assertEquals("https://www.auchan.pt/pt/pesquisa?q=leite+meio+gordo", asked)
         assertEquals(3, r.size)
     }
+
+    @Test fun `a product shown twice on the page comes back once`() = kotlinx.coroutines.test.runTest {
+        val page = fx("continente-search.html")
+        val twice = Stores { page + page }.search("continente", "ketchup")
+        val once = Stores { page }.search("continente", "ketchup")
+        org.junit.Assert.assertEquals(once.map { it.id }, twice.map { it.id })
+        org.junit.Assert.assertEquals(twice.size, twice.map { it.id }.distinct().size)
+    }
 }

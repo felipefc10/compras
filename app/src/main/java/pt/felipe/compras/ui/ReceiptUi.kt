@@ -175,7 +175,7 @@ fun rememberReceiptInput(onText: (List<String>, Uri) -> Unit, onPdf: (List<Strin
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             runCatching {
-                val bytes = ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }
                 require(bytes.size < 15_000_000) { "too big" }
                 bytes to pdfRows(ctx, bytes)
             }.onSuccess { (bytes, rows) -> if (rows.isEmpty()) onError("Este PDF não tem texto que se consiga ler.") else onPdf(rows, bytes) }

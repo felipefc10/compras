@@ -106,6 +106,12 @@ class LogicTest {
         assertEquals("pingodoce", bestMarket(it)!!.first)
     }
 
+    @Test fun `total counts the packs the row plans for things tracked at home`() {
+        val low = item(products = mapOf("continente" to pick(1.0))).copy(stock = 0, minStock = 6)
+        val t = listTotal(groupItems(listOf(low), "continente").sections, "continente")
+        assertEquals(6.0, t.sum, 0.0001)
+    }
+
     @Test fun `total multiplies by quantity and counts only priced items`() {
         val a = item(qty = "2", products = mapOf("continente" to pick(1.29)))
         val b = item(qty = "1,5 kg", products = mapOf("continente" to pick(2.0)))
