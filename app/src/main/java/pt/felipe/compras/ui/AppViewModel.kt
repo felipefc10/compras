@@ -100,7 +100,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _updateAlert.value = r != null && (manual || r.code != prefs.getLong("updateSeen", 0))
                 if (manual) _updateNote.value = if (r == null) "Tens a versão mais recente." else null
             }
-            .onFailure { if (manual) _updateNote.value = "Não foi possível procurar. Entra com a conta Google convidada e tenta outra vez." }
+            .onFailure { e ->
+                // Say why: "not signed in" and "the service refused" need different fixes.
+                val why = (e as? com.google.firebase.appdistribution.FirebaseAppDistributionException)?.errorCode?.name ?: e.javaClass.simpleName
+                if (manual) _updateNote.value = "Não foi possível procurar ($why). Entra com a conta Google convidada e tenta outra vez."
+            }
     }
 
     fun dismissUpdateAlert() {
