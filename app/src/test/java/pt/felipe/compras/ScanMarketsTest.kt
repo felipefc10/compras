@@ -99,4 +99,24 @@ class ScanMarketsTest {
         assertEquals(listOf("Açúcar"), findItems(items, "ACUCAR").map { it.name })
         assertEquals(3, findItems(items, "  ").size)
     }
+
+    @Test fun `a pack that stays in view is one scan`() {
+        val tally = pt.felipe.compras.logic.PutAway(gapMs = 1500)
+        assertEquals(true, tally.accept("111", 0))
+        // Seen again every 300 ms for 3 seconds: still the same pack.
+        for (t in 300..3000 step 300) assertEquals(false, tally.accept("111", t.toLong()))
+        // Out of view for a moment, then the next pack of the same thing.
+        assertEquals(true, tally.accept("111", 3000 + 1600))
+        assertEquals(true, tally.accept("222", 4700))
+    }
+
+    @Test fun `a search that reads nothing keeps the cheapest price it had`() = runTest {
+        val had = MarketEntry(mode = pt.felipe.compras.data.Mode.CHEAPEST, term = "leite", best = Product(id = "b", name = "Leite", price = 0.89), checkedAt = 5)
+        assertEquals(had, pt.felipe.compras.logic.refreshEntry(had, "continente", Fake(emptyMap()), now = 99))
+    }
+
+    @Test fun `a discount row written as DESC takes off the line above`() {
+        val r = pt.felipe.compras.logic.parseReceipt(listOf("CONTINENTE", "LEITE MEIO GORDO 1L   5,40", "DESC. IMEDIATO   0,50", "DESCAFEINADO 250G   2,99", "TOTAL   7,89"))
+        assertEquals(listOf(4.90, 2.99), r.lines.map { it.price })
+    }
 }

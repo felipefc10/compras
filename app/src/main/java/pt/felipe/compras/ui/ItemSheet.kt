@@ -107,8 +107,7 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, onClose: () -
     var merging by remember { mutableStateOf(false) }
     val current by rememberUpdatedState(item)
     if (merging) MergeDialog(item, vm.snap.collectAsState().value?.items.orEmpty(), onDismiss = { merging = false }) { other ->
-        merging = false
-        vm.merge(item, other)
+        if (merging) { merging = false; vm.merge(item, other) } // a second tap finds the dialog already closed
     }
     // Open on the details, not the keyboard (focus would otherwise follow from the field that opened the sheet).
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -202,7 +201,7 @@ private fun MarketRow(vm: AppViewModel, item: Item, m: Market, onPick: (String) 
         Row(Modifier.heightIn(min = 54.dp).padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.weight(1f).clickable(role = Role.Switch) {
-                    vm.setMarkets(item, if (on) item.markets - m.id else item.markets + m.id)
+                    vm.setMarket(item, m.id, !on)
                 }.padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {

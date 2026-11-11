@@ -83,6 +83,7 @@ import pt.felipe.compras.logic.lookAlikes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import pt.felipe.compras.logic.shelves
+import androidx.compose.runtime.key
 
 /** What's at home: low items first, then by category, each with − count +. */
 @Composable
@@ -92,6 +93,15 @@ fun CasaPane(
 ) {
     val p = LocalPalette.current
     val shelf = remember(snap.items) { shelves(snap.items) }
+    // Where the rows sit: a row that just went below (or back above) its minimum stays put for a moment.
+    val placed = settledItems(snap.items, shown = { it.stock != null }, place = ::isLow)
+    val rows = remember(placed, snap.items) {
+        if (placed === snap.items) shelf else {
+            val fresh = snap.items.associateBy { it.id }
+            fun now(list: List<Item>) = list.mapNotNull { fresh[it.id] }
+            shelves(placed).let { s -> s.copy(low = now(s.low), places = s.places.map { (c, l) -> c to now(l) }) }
+        }
+    }
     val apart by vm.notSamePairs.collectAsState()
     // Comparing every tracked name with every other is the costly part of this screen: it runs off the main
     // thread and only when a name changes, not on every count.
@@ -157,10 +167,10 @@ fun CasaPane(
                     }
                 }
             }
-            if (shelf.low.isNotEmpty()) item(key = "low") {
-                StockGroup("A acabar", "já vai na lista", shelf.low, warn = true, vm, onOpen)
+            if (rows.low.isNotEmpty()) item(key = "low") {
+                StockGroup("A acabar", "já vai na lista", rows.low, warn = true, vm, onOpen)
             }
-            for ((place, list) in shelf.places) item(key = "place-$place") {
+            for ((place, list) in rows.places) item(key = "place-$place") {
                 StockGroup(place, null, list, warn = false, vm, onOpen)
             }
         }
@@ -185,8 +195,11 @@ private fun StockGroup(title: String, hint: String?, list: List<Item>, warn: Boo
         Column(Modifier.fillMaxWidth().background(p.surface)) {
             HorizontalDivider(color = p.line)
             list.forEachIndexed { i, it ->
-                if (i > 0) HorizontalDivider(color = p.line)
-                StockRow(it, onMinus = { vm.adjustStock(it, -1) }, onPlus = { vm.adjustStock(it, +1) }, onOpen = { onOpen(it.id) }, onSet = { n -> vm.correctStock(it, n) })
+                // Keyed by item: an open count dialog stays with its item when rows above it come and go.
+                key(it.id) {
+                    if (i > 0) HorizontalDivider(color = p.line)
+                    StockRow(it, onMinus = { vm.adjustStock(it, -1) }, onPlus = { vm.adjustStock(it, +1) }, onOpen = { onOpen(it.id) }, onSet = { n -> vm.correctStock(it, n) })
+                }
             }
             HorizontalDivider(color = p.line)
         }

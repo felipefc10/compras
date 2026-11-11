@@ -26,6 +26,9 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
@@ -42,6 +45,8 @@ class MainActivity : ComponentActivity() {
                     listId == null -> Onboarding(vm)
                     snap == null -> Box(Modifier.fillMaxSize().background(LocalPalette.current.bg), contentAlignment = Alignment.Center) {
                         Text("COMPRAS", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 40.sp, modifier = Modifier.alpha(0.25f))
+                        val openError by vm.openError.collectAsState()
+                        openError?.let { Text(it, color = LocalPalette.current.muted, fontSize = 15.sp, modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(24.dp)) }
                     }
                     else -> ListScreen(vm, snap!!)
                 }

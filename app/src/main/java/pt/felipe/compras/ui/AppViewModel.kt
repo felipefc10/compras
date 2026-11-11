@@ -117,6 +117,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         Updater.open(getApplication())
     }
 
+    private val _openError = MutableStateFlow<String?>(null)
+    /** Why the list isn't showing yet (shown on the opening screen, where toasts can't be). */
+    val openError: StateFlow<String?> = _openError.asStateFlow()
+
     private fun open(id: String) {
         observeJob?.cancel()
         _snap.value = null
@@ -127,6 +131,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 try {
                     ListRepo.signIn()
                     repo.observe(id).collect { s ->
+                        _openError.value = null
                         _snap.value = s
                         applyStockRule(s.items)
                         scheduleRefresh(s.items)
@@ -134,7 +139,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (_snap.value == null) say("Sem ligação à lista. A tentar outra vez…")
+                    if (_snap.value == null) _openError.value = "Sem ligação à lista. A tentar outra vez…"
                 }
                 delay(5_000)
             }
@@ -171,6 +176,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun leaveList() {
         observeJob?.cancel()
+        dismissToast() // its "Anular" belongs to the list being left
         prefs.edit().remove("listId").apply()
         _listId.value = null
         _snap.value = null
@@ -191,26 +197,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return !item.inCart && pt.felipe.compras.logic.priceAt(item, market) == null
     }
 
+    /** The stepper asks for one more or one less than the row shows; fast taps on the same row add up. */
     fun setCartQty(item: Item, n: Int) {
-        if (n < 1) { toggleCart(item); return }
-        patch(item.id, mapOf("cartQty" to n.coerceAtMost(99)))
+        val shown = cartCount(item)
+        val (version, sum) = cartTapped[item.id]?.takeIf { it.first == item.updatedAt } ?: (item.updatedAt to 0)
+        val target = shown + sum + (n - shown)
+        if (target < 1) { toggleCart(item); return }
+        cartTapped[item.id] = version to sum + (n - shown)
+        patch(item.id, mapOf("cartQty" to target.coerceAtMost(99)))
     }
+    private val cartTapped = mutableMapOf<String, Pair<Long, Int>>() // item id -> (item version tapped on, sum of those taps)
 
     private val _finished = MutableStateFlow<List<Restock>?>(null)
     /** Summary of the last "Terminar compras", shown until closed. */
     val finished: StateFlow<List<Restock>?> = _finished.asStateFlow()
     fun closeFinished() { _finished.value = null }
 
-    private var finishedOn: Snapshot? = null
+    private var finishedAt = emptyMap<String, Long>() // item id -> the version of it that was finished
 
     /** Ticked items leave the list; tracked items get the bought packs added to their stock. */
     fun finishShopping() {
-        // A second tap before the list has refreshed would count the same cart again.
-        val seen = _snap.value
-        if (seen === finishedOn) return
-        val cart = items().filter { it.onList && it.inCart }
+        // A second tap before the list has caught up would count the same packs again: each copy of an item
+        // is finished once.
+        val cart = items().filter { it.onList && it.inCart && finishedAt[it.id] != it.updatedAt }
         if (cart.isEmpty()) return
-        finishedOn = seen
+        finishedAt = cart.associate { it.id to it.updatedAt }
         val now = System.currentTimeMillis()
         val lines = restock(cart)
         repo.patchMany(id, lines.map { r ->
@@ -234,6 +245,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         repo.patchMany(id, lines.map { r ->
             r.item.id to buildMap {
                 put("onList", true); put("inCart", true); put("cartQty", r.bought); put("autoAdded", r.item.autoAdded)
+                // As if it was never bought, so a receipt or put-away later counts these packs.
+                put("lastBought", r.item.lastBought); put("lastBoughtQty", r.item.lastBoughtQty)
                 if (r.item.stock != null) put("stock", FieldValue.increment(-r.bought.toLong()))
             }
         })
@@ -499,9 +512,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         say("${item.name} esquecido") { repo.save(id, item) }
     }
 
-    fun setMarkets(item: Item, markets: List<String>) {
-        val preferred = item.preferred?.takeIf { it in markets }
-        patch(item.id, mapOf("markets" to markets, "preferred" to preferred))
+    /** Adds or removes one market. Written as "add this"/"remove this", so two quick taps (or two phones) both count. */
+    fun setMarket(item: Item, marketId: String, on: Boolean) {
+        val fields = mutableMapOf<String, Any?>("markets" to if (on) FieldValue.arrayUnion(marketId) else FieldValue.arrayRemove(marketId))
+        if (!on && item.preferred == marketId) fields["preferred"] = null
+        patch(item.id, fields)
     }
 
     fun setPreferred(item: Item, marketId: String) =
@@ -649,7 +664,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 setEntry(item, market, cur.copy(mode = Mode.PICK, picks = cur.picks + p))
             }
         }
-        patch(itemId, mapOf("onList" to true, "inCart" to true, "cartAt" to System.currentTimeMillis()))
+        val fields = mutableMapOf<String, Any?>("onList" to true, "inCart" to true, "cartAt" to System.currentTimeMillis())
+        // Remembered whatever the view, so the next scan of it is known.
+        if (product.ean.isNotBlank()) fields["eans"] = FieldValue.arrayUnion(product.ean)
+        patch(itemId, fields)
         say("${item.name} no carrinho")
     }
 
@@ -662,6 +680,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             mapOf(market to MarketEntry(Mode.PICK, picks = listOf(p), checkedAt = System.currentTimeMillis())) else emptyMap()
         repo.save(id, Item(
             id = newId, name = name.trim().replaceFirstChar { it.uppercase() }, nameKey = nameKey(name), products = products,
+            eans = listOfNotNull(product.ean.ifBlank { null }),
             onList = true, inCart = true, cartAt = System.currentTimeMillis(), addedAt = System.currentTimeMillis(),
         ))
         say("${name.trim()} no carrinho")
@@ -670,6 +689,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /* ---------- background price refresh (items on the list, at most once per ~day) ---------- */
 
     private fun scheduleRefresh(all: List<Item>) {
+        val list = _listId.value
         for (it in all) {
             if (!it.onList) continue
             for (m in it.products.keys) {
@@ -681,7 +701,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                 val cur = item(it.id) ?: return@withPermit
                                 val entry = cur.products[m] ?: return@withPermit
                                 val fresh = refreshEntry(entry, m, stores)
-                                if (fresh.checkedAt != entry.checkedAt) item(it.id)?.let { now ->
+                                // Only if nothing changed meanwhile: another product chosen while the page was
+                                // loading must not be put back, and another list must not be written to.
+                                if (fresh.checkedAt != entry.checkedAt && _listId.value == list) item(it.id)?.takeIf { now -> now.products[m] == entry }?.let { now ->
                                     setEntry(now, m, fresh)
                                     pt.felipe.compras.logic.priceAt(now.copy(products = now.products + (m to fresh)), m)?.let { pr -> recordPrice(it.id, m, pr.price) }
                                 }
