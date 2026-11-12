@@ -96,6 +96,8 @@ fun List<Purchase>.toMaps(): List<Map<String, Any?>> = map { mapOf("t" to it.at,
 data class ListMeta(
     val name: String = "Lista de compras",
     val markets: List<Market> = Seed.MARKETS,
+    /** Google accounts allowed to open the list (lower-case addresses). Empty = anyone with the code. */
+    val members: List<String> = emptyList(),
 )
 
 /* ---------- Firestore map conversion (schema shared with the database) ---------- */
@@ -180,7 +182,10 @@ fun marketFrom(m: Map<*, *>): Market? {
 fun metaFrom(m: Map<String, Any?>?): ListMeta {
     if (m == null) return ListMeta()
     val markets = (m["markets"] as? List<*>)?.mapNotNull { (it as? Map<*, *>)?.let(::marketFrom) }
-    return ListMeta(name = m["name"].str().ifEmpty { "Lista de compras" }, markets = markets ?: Seed.MARKETS)
+    return ListMeta(
+        name = m["name"].str().ifEmpty { "Lista de compras" }, markets = markets ?: Seed.MARKETS,
+        members = (m["members"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
+    )
 }
 
 private val MARKS = Regex("\\p{Mn}+")

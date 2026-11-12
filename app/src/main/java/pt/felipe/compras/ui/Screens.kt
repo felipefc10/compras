@@ -94,11 +94,93 @@ fun Onboarding(vm: AppViewModel) {
                     }
                 }
             }
+            if (pt.felipe.compras.data.Account.available(LocalContext.current)) OnboardCard("A lista está na tua conta Google", "Se a lista foi partilhada com a tua conta, entra e ela abre sem código.") {
+                GoogleButton(vm, enabled = busy == null) { error = it }
+            }
             error?.let {
                 Text(it, color = p.danger, modifier = Modifier.padding(top = 8.dp).fillMaxWidth().background(p.danger.copy(alpha = 0.1f), RoundedCornerShape(10.dp)).padding(12.dp))
             }
         }
     }
+}
+
+/** "Entrar com Google": Google's own account chooser. [onMessage] gets what happened, to show where toasts can't be. */
+@Composable
+fun GoogleButton(vm: AppViewModel, enabled: Boolean = true, onMessage: (String) -> Unit = { vm.say(it) }) {
+    val activity = LocalContext.current as? android.app.Activity
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    PrimaryButton(if (busy) "A entrar…" else "Entrar com Google", enabled = enabled && !busy && activity != null, modifier = Modifier.fillMaxWidth()) {
+        busy = true
+        scope.launch {
+            vm.signInGoogle(activity!!)
+                .onSuccess(onMessage)
+                .onFailure { e -> if (e !is androidx.credentials.exceptions.GetCredentialCancellationException) onMessage("Não foi possível entrar com Google: ${e.message}") }
+            busy = false
+        }
+    }
+}
+
+/** The list is protected and this phone's account isn't one of its accounts. */
+@Composable
+fun Locked(vm: AppViewModel) {
+    val p = LocalPalette.current
+    val account by vm.account.collectAsState()
+    var note by remember { mutableStateOf<String?>(null) }
+    Box(Modifier.fillMaxSize().background(p.bg), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
+            Spacer(Modifier.height(32.dp))
+            Text("LISTA PROTEGIDA", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 40.sp, color = p.ink)
+            Text(
+                if (account == null) "Esta lista só abre com as contas Google convidadas. Entra com a tua."
+                else "A conta $account não está convidada para esta lista. Pede a quem a protegeu que te adicione em Definições.",
+                color = p.muted, fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp, bottom = 20.dp),
+            )
+            GoogleButton(vm) { note = it }
+            note?.let { Text(it, color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp)) }
+            TextButton(onClick = { vm.leaveList() }, modifier = Modifier.padding(top = 8.dp)) { Text("Usar outra lista neste telemóvel") }
+        }
+    }
+}
+
+/** Who may open the list: sign in, protect it with your account, invite and remove accounts. */
+@Composable
+private fun Access(vm: AppViewModel, members: List<String>) {
+    val p = LocalPalette.current
+    val ctx = LocalContext.current
+    val account by vm.account.collectAsState()
+    var invite by remember { mutableStateOf("") }
+    if (!pt.felipe.compras.data.Account.available(ctx) && account == null) return
+    SectionLabel("Quem pode abrir a lista", Modifier.padding(top = 18.dp, bottom = 4.dp))
+    val me = account
+    if (me == null) {
+        Text(
+            if (members.isEmpty()) "Hoje, quem souber o código abre a lista. Entra com Google para a proteger: passa a abrir só com as contas que convidares."
+            else "Lista protegida. Entra com a tua conta Google.",
+            color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp),
+        )
+        GoogleButton(vm)
+        return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Sessão: $me", color = p.ink, modifier = Modifier.weight(1f))
+        TextButton(onClick = { vm.signOutGoogle() }) { Text("Sair") }
+    }
+    if (members.isEmpty()) {
+        Text("Quem souber o código abre a lista. Ao proteger, só as contas convidadas a abrem: o outro telemóvel tem de entrar com uma conta que convides aqui.", color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
+        PrimaryButton("Proteger com a minha conta", modifier = Modifier.fillMaxWidth()) { vm.addMember(me) }
+        return
+    }
+    for (m in members) Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (m == me) "$m (tu)" else m, color = p.ink, modifier = Modifier.weight(1f))
+        if (m != me) TextButton(onClick = { vm.removeMember(m) }) { Text("Remover", color = p.danger) }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+        OutlinedTextField(invite, { invite = it }, singleLine = true, placeholder = { Text("conta@gmail.com") }, colors = fieldColors(), modifier = Modifier.weight(1f))
+        val ok = Regex("""^[^@\s]+@[^@\s]+\.[^@\s]+$""").matches(invite.trim())
+        PrimaryButton("Convidar", small = true, enabled = ok) { vm.addMember(invite); invite = "" }
+    }
+    Text("A pessoa convidada instala a app e toca em “Entrar com Google”. Não precisa do código.", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
 }
 
 @Composable
@@ -131,8 +213,14 @@ fun SettingsSheet(vm: AppViewModel, snap: Snapshot, onClose: () -> Unit) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             Text("DEFINIÇÕES", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = p.ink)
 
-            SectionLabel("Partilhar", Modifier.padding(top = 18.dp))
-            Text("Noutro telemóvel, abre a app e escreve este código em “Já existe uma lista”.", color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))
+            Access(vm, snap.meta.members)
+
+            SectionLabel(if (snap.meta.members.isEmpty()) "Partilhar" else "Código da lista", Modifier.padding(top = 18.dp))
+            Text(
+                if (snap.meta.members.isEmpty()) "Noutro telemóvel, abre a app e escreve este código em “Já existe uma lista”."
+                else "Com a lista protegida, o código sozinho já não a abre.",
+                color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp),
+            )
             Row(
                 Modifier.fillMaxWidth().background(p.bg, RoundedCornerShape(12.dp)).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,

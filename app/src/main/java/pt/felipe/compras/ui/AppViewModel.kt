@@ -122,6 +122,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Why the list isn't showing yet (shown on the opening screen, where toasts can't be). */
     val openError: StateFlow<String?> = _openError.asStateFlow()
 
+    private val _locked = MutableStateFlow(false)
+    /** The list is protected and this phone's account isn't one of its accounts. */
+    val locked: StateFlow<Boolean> = _locked.asStateFlow()
+
+    private val _account = MutableStateFlow(pt.felipe.compras.data.Account.email)
+    /** The Google account this phone is signed in with, if any. */
+    val account: StateFlow<String?> = _account.asStateFlow()
+
+    /** Signs in with Google. Without a list open, opens the list that names this account. Returns what to tell the user. */
+    suspend fun signInGoogle(activity: android.app.Activity): Result<String> = runCatching {
+        val email = pt.felipe.compras.data.Account.signIn(activity)
+        _account.value = email
+        val current = _listId.value
+        if (current != null) { open(current); "Sessão iniciada: $email" }
+        else {
+            val mine = repo.listsOf(email)
+            if (mine.isEmpty()) "Sessão iniciada. Ainda nenhuma lista está partilhada com $email."
+            else { useList(mine.first()); "Lista aberta" }
+        }
+    }
+
+    fun signOutGoogle() = viewModelScope.launch {
+        runCatching { pt.felipe.compras.data.Account.signOut(getApplication()) }
+        _account.value = pt.felipe.compras.data.Account.email
+        _listId.value?.let(::open)
+    }
+
+    /** Adds an account to the list. The first one protects it: from then on the code alone doesn't open it. */
+    fun addMember(email: String) = viewModelScope.launch {
+        val e = email.trim().lowercase()
+        runCatching { repo.addMember(id, e) }
+            .onSuccess { say("$e pode abrir a lista") }
+            .onFailure { say("Não foi possível partilhar com $e") }
+    }
+
+    fun removeMember(email: String) = viewModelScope.launch {
+        runCatching { repo.removeMember(id, email) }.onFailure { say("Não foi possível remover $email") }
+    }
+
     private fun open(id: String) {
         observeJob?.cancel()
         _snap.value = null
@@ -133,6 +172,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     ListRepo.signIn()
                     repo.observe(id).collect { s ->
                         _openError.value = null
+                        _locked.value = false
                         _snap.value = s
                         applyStockRule(s.items)
                         scheduleRefresh(s.items)
@@ -140,7 +180,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (_snap.value == null) _openError.value = "Sem ligação à lista. A tentar outra vez…"
+                    // The list names the accounts that may open it, and this phone isn't using one of them.
+                    if ((e as? com.google.firebase.firestore.FirebaseFirestoreException)?.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED) _locked.value = true
+                    else if (_snap.value == null) _openError.value = "Sem ligação à lista. A tentar outra vez…"
                 }
                 delay(5_000)
             }
@@ -181,6 +223,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().remove("listId").apply()
         _listId.value = null
         _snap.value = null
+        _locked.value = false
     }
 
     /* ---------- items ---------- */
