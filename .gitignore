@@ -13,3 +13,5 @@ build/
 app/build/
 *.apk
 docs/shots/
+firestore-debug.log
+firebase-debug.log
