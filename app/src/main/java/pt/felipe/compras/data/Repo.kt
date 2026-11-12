@@ -43,7 +43,8 @@ class ListRepo(private val db: FirebaseFirestore = FirebaseFirestore.getInstance
     suspend fun create(): String {
         signIn()
         val id = newCode()
-        listDoc(id).set(ListMeta().let { mapOf("name" to it.name, "markets" to it.markets.map { m -> m.toMap() }, "createdAt" to System.currentTimeMillis()) }).await()
+        // Created from a Google account, the list is that account's from the start.
+        listDoc(id).set(ListMeta().let { mapOf("name" to it.name, "markets" to it.markets.map { m -> m.toMap() }, "createdAt" to System.currentTimeMillis(), "members" to listOfNotNull(Account.email)) }).await()
         Seed.items().chunked(400).forEach { chunk ->
             val batch = db.batch()
             chunk.forEach { batch.set(items(id).document(it.id), it.toMap()) }
@@ -135,6 +136,15 @@ class ListRepo(private val db: FirebaseFirestore = FirebaseFirestore.getInstance
     fun delete(listId: String, id: String) {
         items(listId).document(id).delete()
     }
+
+    /** The lists that name this Google account, newest first. */
+    suspend fun listsOf(email: String): List<String> =
+        db.collection("lists").whereArrayContains("members", email).get().await().documents
+            .sortedByDescending { (it.get("createdAt") as? Number)?.toLong() ?: 0 }.map { it.id }
+
+    /** Waits for the server, so the caller knows the change was allowed. */
+    suspend fun addMember(listId: String, email: String) { listDoc(listId).update("members", FieldValue.arrayUnion(email)).await() }
+    suspend fun removeMember(listId: String, email: String) { listDoc(listId).update("members", FieldValue.arrayRemove(email)).await() }
 
     fun saveMarkets(listId: String, markets: List<Market>) {
         listDoc(listId).set(mapOf("markets" to markets.map { it.toMap() }), SetOptions.merge())

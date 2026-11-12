@@ -22,6 +22,7 @@ import pt.felipe.compras.ui.Display
 import pt.felipe.compras.ui.ListScreen
 import pt.felipe.compras.ui.LocalPalette
 import pt.felipe.compras.ui.Onboarding
+import pt.felipe.compras.ui.Locked
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -41,8 +42,10 @@ class MainActivity : ComponentActivity() {
             ComprasTheme {
                 val listId by vm.listId.collectAsState()
                 val snap by vm.snap.collectAsState()
+                val locked by vm.locked.collectAsState()
                 when {
                     listId == null -> Onboarding(vm)
+                    locked -> Locked(vm)
                     snap == null -> Box(Modifier.fillMaxSize().background(LocalPalette.current.bg), contentAlignment = Alignment.Center) {
                         Text("COMPRAS", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 40.sp, modifier = Modifier.alpha(0.25f))
                         val openError by vm.openError.collectAsState()

@@ -1,16 +1,33 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // A list's 12-character code is its document id and acts as the shared secret.
-    // Signed-in devices (anonymous auth) can open a list only if they know the code:
-    // single-document reads are allowed, listing all lists is not.
+    function signedIn() { return request.auth != null; }
+
+    // A list nobody has claimed: its 12-character code (the document id) is the shared secret, as it always was.
+    // Any signed-in device (anonymous auth) that knows the code can open it; listing all lists is never allowed.
+    function open(list) { return !('members' in list) || list.members.size() == 0; }
+
+    // A claimed list names the Google accounts that may use it. Knowing the code is then not enough.
+    function member(list) {
+      return 'email' in request.auth.token && request.auth.token.email_verified == true
+        && request.auth.token.email in list.members;
+    }
+
+    function allowed(list) { return open(list) || member(list); }
+
     match /lists/{listId} {
-      allow get, create, update: if request.auth != null;
-      allow list, delete: if false;
+      allow get: if signedIn() && (resource == null || allowed(resource.data));
+      // "My lists": only a query for the lists that name my own account.
+      allow list: if signedIn() && member(resource.data);
+      allow create: if signedIn() && allowed(request.resource.data);
+      // Whoever may use the list may change it, and must still be allowed afterwards:
+      // a member can't be locked out by mistake, and nobody can claim a list for someone else only.
+      allow update: if signedIn() && allowed(resource.data) && allowed(request.resource.data);
+      allow delete: if false;
 
       match /items/{itemId} {
-        allow read, write: if request.auth != null
-          && exists(/databases/$(database)/documents/lists/$(listId));
+        allow read, write: if signedIn()
+          && allowed(get(/databases/$(database)/documents/lists/$(listId)).data);
       }
     }
   }
