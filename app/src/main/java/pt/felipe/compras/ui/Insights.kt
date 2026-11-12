@@ -99,3 +99,51 @@ fun PriceHistory(item: Item, markets: List<Market>) {
         }
     }
 }
+
+/** The last purchases of the item: when, where, how many and what a pack cost. */
+@Composable
+fun Purchases(item: Item, markets: List<Market>) {
+    val p = LocalPalette.current
+    if (item.bought.isEmpty()) return
+    SectionLabel("Últimas compras", Modifier.padding(top = 18.dp, bottom = 6.dp))
+    for (b in item.bought.takeLast(6).reversed()) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            val where = markets.firstOrNull { it.id == b.market }?.name
+            Text(shortDate(b.at) + if (where != null) " · $where" else "", color = p.ink, modifier = Modifier.weight(1f))
+            Text(if (b.price != null) "${b.qty} × ${eur(b.price)}" else "${b.qty} un.", color = p.muted, fontSize = 14.sp)
+        }
+    }
+}
+
+/** What was spent each month, by market, from the purchases recorded on the items. */
+@Composable
+fun Spending(items: List<Item>, markets: List<Market>) {
+    val p = LocalPalette.current
+    val months = androidx.compose.runtime.remember(items) { pt.felipe.compras.logic.spending(items).take(12) }
+    if (months.none { it.total > 0 }) {
+        Text("Ainda não há compras com preço. Aparecem aqui quando leres um talão ou terminares compras num mercado.", color = p.muted, fontSize = 14.sp)
+        return
+    }
+    val top = months.maxOf { it.total }.coerceAtLeast(0.01)
+    for (m in months) {
+        val (y, mo) = m.month.split("-").map { it.toInt() }
+        val title = java.time.YearMonth.of(y, mo).format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", PT))
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title.replaceFirstChar { it.uppercase() }, color = p.ink, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Text(eur(m.total), color = p.ink, fontWeight = FontWeight.Bold)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp).height(8.dp)) {
+            for ((id, v) in m.byMarket) if (v > 0) {
+                val c = markets.firstOrNull { it.id == id }?.let { Color(it.color) } ?: p.muted
+                Box(Modifier.weight((v / top).toFloat()).height(8.dp).padding(end = 2.dp).background(c, RoundedCornerShape(3.dp)))
+            }
+            val rest = (1 - m.total / top).toFloat()
+            if (rest > 0.001f) Box(Modifier.weight(rest))
+        }
+        Text(
+            m.byMarket.joinToString(" · ") { (id, v) -> (markets.firstOrNull { it.id == id }?.name ?: "Outro") + " " + eur(v) } +
+                if (m.unpriced > 0) " · ${m.unpriced} sem preço" else "",
+            color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 3.dp),
+        )
+    }
+}

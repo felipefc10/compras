@@ -182,6 +182,9 @@ fun SettingsSheet(vm: AppViewModel, snap: Snapshot, onClose: () -> Unit) {
             updateNote?.let { Text(it, color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 6.dp)) }
             UpdateBanner(vm)
 
+            SectionLabel("Gastos por mês", Modifier.padding(top = 18.dp, bottom = 4.dp))
+            Spending(snap.items, markets)
+
             SectionLabel("Talões", Modifier.padding(top = 18.dp, bottom = 4.dp))
             val saved = remember { pt.felipe.compras.data.ReceiptArchive.count(ctx) }
             Row(verticalAlignment = Alignment.CenterVertically) {

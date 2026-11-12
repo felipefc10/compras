@@ -40,6 +40,7 @@ import pt.felipe.compras.logic.productAt
 import pt.felipe.compras.logic.refreshEntry
 import pt.felipe.compras.stores.StoreApi
 import pt.felipe.compras.stores.Stores
+import pt.felipe.compras.data.toMaps
 
 data class Toast(val message: String, val undo: (() -> Unit)? = null, val id: Long = System.nanoTime())
 
@@ -223,11 +224,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (cart.isEmpty()) return
         finishedAt = cart.associate { it.id to it.updatedAt }
         val now = System.currentTimeMillis()
+        val market = _view.value
         val lines = restock(cart)
         repo.patchMany(id, lines.map { r ->
             r.item.id to buildMap {
                 put("onList", false); put("inCart", false); put("lastBought", now); put("cartQty", 0); put("lastBoughtQty", r.bought); put("lastBoughtBy", "cart")
                 put("autoAdded", false); put("snoozed", false)
+                put("bought", pt.felipe.compras.logic.afterCart(r.item, r.bought, market.orEmpty(), pt.felipe.compras.logic.displayPrice(r.item, market)?.price, now).toMaps())
                 if (r.item.stock != null) put("stock", FieldValue.increment(r.bought.toLong()))
             }
         })
@@ -246,7 +249,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             r.item.id to buildMap {
                 put("onList", true); put("inCart", true); put("cartQty", r.bought); put("autoAdded", r.item.autoAdded)
                 // As if it was never bought, so a receipt or put-away later counts these packs.
-                put("lastBought", r.item.lastBought); put("lastBoughtQty", r.item.lastBoughtQty); put("lastBoughtBy", r.item.lastBoughtBy)
+                put("lastBought", r.item.lastBought); put("lastBoughtQty", r.item.lastBoughtQty); put("lastBoughtBy", r.item.lastBoughtBy); put("bought", r.item.bought.toMaps())
                 if (r.item.stock != null) put("stock", FieldValue.increment(-r.bought.toLong()))
             }
         })
@@ -397,7 +400,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun putAway(item: Item, n: Int): Boolean {
         val now = System.currentTimeMillis()
         if (!pt.felipe.compras.logic.putAwayAdds(item, n, now)) return false
-        patch(item.id, mapOf("stock" to FieldValue.increment(1), "snoozed" to false, "lastBought" to now, "lastBoughtQty" to n) + scanSource(item, now))
+        patch(item.id, mapOf("stock" to FieldValue.increment(1), "snoozed" to false, "lastBought" to now, "lastBoughtQty" to n, "bought" to pt.felipe.compras.logic.afterScan(item, 1, now).toMaps()) + scanSource(item, now))
         return true
     }
 
@@ -406,7 +409,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val now = System.currentTimeMillis()
         val add = n - pt.felipe.compras.logic.alreadyCounted(item, now)
         if (add <= 0) return 0
-        patch(item.id, mapOf("stock" to FieldValue.increment(add.toLong()), "snoozed" to false, "lastBought" to now, "lastBoughtQty" to n) + scanSource(item, now))
+        patch(item.id, mapOf("stock" to FieldValue.increment(add.toLong()), "snoozed" to false, "lastBought" to now, "lastBoughtQty" to n, "bought" to pt.felipe.compras.logic.afterScan(item, add, now).toMaps()) + scanSource(item, now))
         return add
     }
 
@@ -614,10 +617,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val patches = byItem.mapNotNull { (iid, rs) ->
             val item = item(iid) ?: return@mapNotNull null
             val qty = rs.sumOf { it.qty }
-            val (add, counted) = pt.felipe.compras.logic.receiptAdds(item, qty, key, now)
+            val (add, bought) = pt.felipe.compras.logic.receiptAdds(item, qty, key, marketId, rs.last().unitPrice, now)
             val f = mutableMapOf<String, Any?>(
                 "aliases" to (item.aliases + rs.map { nameKey(it.text) }).distinct().takeLast(20),
-                "lastBought" to now, "lastBoughtQty" to counted, "lastBoughtBy" to key,
+                "lastBought" to now, "lastBoughtBy" to key, "bought" to bought.toMaps(),
+                "lastBoughtQty" to pt.felipe.compras.logic.alreadyCounted(item.copy(bought = bought), now),
             )
             if (item.stock != null && add != 0) f["stock"] = FieldValue.increment(add.toLong())
             if (item.onList) { f["onList"] = false; f["inCart"] = false; f["cartQty"] = 0; f["autoAdded"] = false }

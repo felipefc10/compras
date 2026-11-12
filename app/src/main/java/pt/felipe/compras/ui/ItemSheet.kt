@@ -137,6 +137,7 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, onClose: () -
 
                 StockSection(vm, item)
                 PriceHistory(item, markets)
+                Purchases(item, markets)
 
                 SectionLabel("Onde se compra", Modifier.padding(top = 18.dp, bottom = 2.dp))
                 Text(
