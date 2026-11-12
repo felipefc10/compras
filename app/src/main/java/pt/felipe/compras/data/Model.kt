@@ -79,9 +79,19 @@ data class Item(
     val used: List<Long> = emptyList(),
     /** Prices seen over time, per market (newest last, capped). */
     val history: List<PricePoint> = emptyList(),
+    /** Purchases of this item, oldest first (capped): for the item's history, spending per month and receipts. */
+    val bought: List<Purchase> = emptyList(),
 )
 
 data class PricePoint(val market: String, val at: Long, val price: Double)
+
+/**
+ * [market] = "" when not known. [price] = paid per pack, when known.
+ * [by] = "cart" (Terminar compras), "scan" (Arrumar compras) or the key of the receipt that confirmed it ("r:…").
+ */
+data class Purchase(val at: Long, val market: String, val qty: Int, val price: Double?, val by: String)
+
+fun List<Purchase>.toMaps(): List<Map<String, Any?>> = map { mapOf("t" to it.at, "m" to it.market, "q" to it.qty, "p" to it.price, "b" to it.by) }
 
 data class ListMeta(
     val name: String = "Lista de compras",
@@ -131,6 +141,7 @@ fun Item.toMap(): Map<String, Any?> = mapOf(
     "autoAdded" to autoAdded, "snoozed" to snoozed, "eans" to eans,
     "aliases" to aliases, "lastBoughtQty" to lastBoughtQty, "lastBoughtBy" to lastBoughtBy, "used" to used,
     "history" to history.map { mapOf("m" to it.market, "t" to it.at, "p" to it.price) },
+    "bought" to bought.toMaps(),
 )
 
 fun itemFrom(id: String, m: Map<String, Any?>): Item = Item(
@@ -151,6 +162,9 @@ fun itemFrom(id: String, m: Map<String, Any?>): Item = Item(
     used = (m["used"] as? List<*>)?.mapNotNull { (it as? Number)?.toLong() } ?: emptyList(),
     history = (m["history"] as? List<*>)?.mapNotNull { h ->
         (h as? Map<*, *>)?.let { x -> val p = x["p"].dbl() ?: return@let null; PricePoint(x["m"].str(), x["t"].lng(), p) }
+    } ?: emptyList(),
+    bought = (m["bought"] as? List<*>)?.mapNotNull { b ->
+        (b as? Map<*, *>)?.let { x -> Purchase(x["t"].lng(), x["m"].str(), x["q"].lng().toInt(), x["p"].dbl(), x["b"].str()) }
     } ?: emptyList(),
 )
 

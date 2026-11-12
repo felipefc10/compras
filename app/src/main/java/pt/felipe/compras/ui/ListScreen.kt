@@ -101,6 +101,8 @@ import pt.felipe.compras.logic.eur
 import pt.felipe.compras.logic.groupItems
 import pt.felipe.compras.logic.listTotal
 import androidx.compose.runtime.key
+import pt.felipe.compras.logic.ShopCompare
+import pt.felipe.compras.logic.compareShops
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -306,6 +308,7 @@ private fun ListPane(
         }
     }
     val total = remember(groups, market) { listTotal(groups.sections, market?.id) }
+    val compare = remember(snap.items, markets) { compareShops(snap.items.filter { it.onList && !it.inCart }, markets.map { it.id }) }
     val cartTotal = remember(groups, market) { cartTotal(groups.cart, market?.id) }
     val signColor by animateColorAsState(market?.let { Color(it.color) } ?: p.ink, label = "sign")
     val qty: (Item, Int) -> Unit = { it, n -> vm.setCartQty(it, n) }
@@ -324,7 +327,7 @@ private fun ListPane(
                 }
                 item(span = full, key = "update") { UpdateBanner(vm) }
                 item(span = full, key = "sign") {
-                    Sign(market?.name ?: "Todos os mercados", signColor, groups.mainCount, total.sum, total.priced, wide)
+                    Sign(market?.name ?: "Todos os mercados", signColor, groups.mainCount, total.sum, total.priced, wide, compare, markets)
                 }
                 for ((cat, list) in rows.sections) {
                     item(key = "cat-$cat") {
@@ -478,7 +481,7 @@ private fun Chip(label: String, dot: Color?, on: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Sign(name: String, color: Color, count: Int, sum: Double, priced: Int, wide: Boolean) {
+private fun Sign(name: String, color: Color, count: Int, sum: Double, priced: Int, wide: Boolean, compare: ShopCompare? = null, markets: List<Market> = emptyList()) {
     val p = LocalPalette.current
     Column(
         Modifier.padding(horizontal = if (wide) 8.dp else 16.dp, vertical = 6.dp).fillMaxWidth()
@@ -501,6 +504,19 @@ private fun Sign(name: String, color: Color, count: Int, sum: Double, priced: In
                     }
                 },
                 color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp),
+            )
+            // The same items priced at each shop, cheapest first.
+            if (compare != null) Text(
+                buildAnnotatedString {
+                    append("Mais barato hoje: ")
+                    compare.shops.forEachIndexed { i, (id, cost) ->
+                        if (i > 0) append(" · ")
+                        val label = (markets.firstOrNull { it.id == id }?.name ?: id) + " " + eur(cost)
+                        if (i == 0) withStyle(SpanStyle(color = p.ink, fontWeight = FontWeight.Bold)) { append(label) } else append(label)
+                    }
+                    append(if (compare.items < compare.of) " (os ${compare.items} itens com preço em todos)" else "")
+                },
+                color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp),
             )
         }
     }

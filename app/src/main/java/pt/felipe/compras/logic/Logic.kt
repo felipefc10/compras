@@ -153,8 +153,7 @@ fun listTotal(sections: List<Pair<String, List<Item>>>, marketId: String?): Tota
     var priced = 0
     for ((_, list) in sections) for (it in list) {
         val p = displayPrice(it, marketId) ?: continue
-        // The same number of packs the row shows: the plan for things tracked at home, else the typed quantity.
-        sum += p.price * if (it.stock != null && it.minStock > 0) plannedQty(it).toDouble() else qtyNumber(it.qty)
+        sum += p.price * listQty(it) // the same number of packs the row shows
         priced++
     }
     return Total(round(sum * 100) / 100, priced)
@@ -309,24 +308,6 @@ fun suggestStock(item: Item, now: Long): Int? {
     val w = usePerWeek(item.used, now) ?: return null
     return kotlin.math.ceil(w - 0.05).toInt().coerceAtLeast(1)
 }
-
-/** Packs of this item already counted at home by the purchases of the last day ("Terminar compras", receipts, put-away). */
-fun alreadyCounted(item: Item, now: Long): Int = if (now - item.lastBought < 24 * 3600_000L) item.lastBoughtQty else 0
-
-/**
- * What a receipt with [qty] packs of [item] adds at home, and how many packs then count as already bought.
- * A receipt confirms the "Terminar compras" or put-away it belongs to (only the difference is added). Another
- * receipt is another purchase, added in full. The same receipt read twice adds nothing.
- */
-fun receiptAdds(item: Item, qty: Int, key: String, now: Long): Pair<Int, Int> = when {
-    now - item.lastBought >= 24 * 3600_000L -> qty to qty
-    item.lastBoughtBy == key -> 0 to item.lastBoughtQty
-    item.lastBoughtBy.startsWith("r:") -> qty to item.lastBoughtQty + qty
-    else -> (qty - item.lastBoughtQty) to qty
-}
-
-/** In "Arrumar compras", the [n]-th scan of an item adds a pack only beyond what the purchase already counted. */
-fun putAwayAdds(item: Item, n: Int, now: Long): Boolean = n > alreadyCounted(item, now)
 
 /**
  * The product with barcode [ean] as [store] sells it: found by barcode where the store's search takes one,

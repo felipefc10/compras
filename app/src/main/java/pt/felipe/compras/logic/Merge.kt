@@ -7,6 +7,7 @@ import pt.felipe.compras.data.Product
 import pt.felipe.compras.data.nameKey
 import pt.felipe.compras.data.toMap
 import kotlin.math.abs
+import pt.felipe.compras.data.toMaps
 
 /*
  * One item = one thing at home, whatever the brand or market. "Queijo emmental" can be the Continente brand
@@ -135,6 +136,7 @@ fun mergeFields(keep: Item, other: Item): Map<String, Any?> {
         // Packs counted by the latest purchase, so a receipt or put-away later doesn't add them twice.
         "lastBoughtQty" to listOf(keep, other).filter { boughtRecently - it.lastBought < 24 * 3600_000L }.sumOf { it.lastBoughtQty },
         "lastBoughtBy" to (if (keep.lastBought >= other.lastBought) keep else other).lastBoughtBy,
+        "bought" to (keep.bought + other.bought).sortedBy { it.at }.takeLast(60).toMaps(),
         "snoozed" to false,
         "note" to listOf(keep.note, other.note).filter { it.isNotBlank() }.distinct().joinToString(" · "),
     )

@@ -118,24 +118,78 @@ class ScanMarketsTest {
     @Test fun `another receipt is another purchase, the receipt of a finished cart is not`() {
         val hour = 3600_000L
         val now = 100 * hour
-        fun milk(qty: Int, by: String, at: Long) = Item(id = "m", name = "Leite", nameKey = "leite", stock = 6, lastBought = at, lastBoughtQty = qty, lastBoughtBy = by)
-        fun adds(i: Item, qty: Int, key: String, at: Long) = pt.felipe.compras.logic.receiptAdds(i, qty, key, at)
-        // "Terminar compras" counted 6, then its receipt: nothing more. The receipt says 5: one comes off.
-        assertEquals(0 to 6, adds(milk(6, "cart", now - hour), 6, "r:1", now))
-        assertEquals(-1 to 5, adds(milk(6, "cart", now - hour), 5, "r:1", now))
+        fun milk(vararg bought: pt.felipe.compras.data.Purchase) = Item(id = "m", name = "Leite", nameKey = "leite", stock = 6, bought = bought.toList())
+        fun cart(qty: Int, market: String = "continente", at: Long = now - hour) = pt.felipe.compras.data.Purchase(at, market, qty, 0.89, "cart")
+        fun adds(i: Item, qty: Int, key: String, market: String? = "continente") = pt.felipe.compras.logic.receiptAdds(i, qty, key, market, 0.99, now)
+        // "Terminar compras" counted 6, then its receipt: nothing more, and the purchase now has the receipt's price.
+        adds(milk(cart(6)), 6, "r:1").let { (add, bought) -> assertEquals(0, add); assertEquals(listOf(6 to 0.99), bought.map { it.qty to it.price }) }
+        // The receipt says 5: one comes off.
+        assertEquals(-1, adds(milk(cart(6)), 5, "r:1").first)
         // A second receipt the same day is a new purchase, added in full; put-away then knows about all 8.
-        assertEquals(2 to 8, adds(milk(6, "r:1", now - hour), 2, "r:2", now))
-        // The same receipt read twice adds nothing.
-        assertEquals(0 to 6, adds(milk(6, "r:1", now - hour), 6, "r:1", now))
-        // Packs scanned in "Arrumar compras", then the receipt of that purchase.
-        assertEquals(1 to 3, adds(milk(2, "scan", now - hour), 3, "r:1", now))
+        adds(milk(cart(6)), 6, "r:1").second.let { confirmed ->
+            val (add, bought) = adds(milk(*confirmed.toTypedArray()), 2, "r:2")
+            assertEquals(2, add)
+            assertEquals(8, pt.felipe.compras.logic.alreadyCounted(milk(*bought.toTypedArray()), now))
+            // The same receipt read twice adds nothing.
+            assertEquals(0, adds(milk(*bought.toTypedArray()), 2, "r:2").first)
+        }
+        // Two shops the same day, each finished in the app: each receipt confirms its own.
+        val two = milk(cart(2, "continente", now - 3 * hour), cart(3, "intermarche"))
+        assertEquals(0, adds(two, 2, "r:c", "continente").first)
+        assertEquals(0, adds(two, 3, "r:i", "intermarche").first)
+        // A receipt from a shop nothing was finished at is a purchase of its own.
+        assertEquals(4, adds(milk(cart(2, "continente")), 4, "r:i", "intermarche").first)
+        // Packs scanned in "Arrumar compras" on top of a finished cart belong to that purchase.
+        val extra = milk(*pt.felipe.compras.logic.afterScan(milk(cart(2)), 1, now).toTypedArray())
+        assertEquals(0, adds(extra, 3, "r:1").first)
         // Yesterday's purchase has nothing to do with today's receipt.
-        assertEquals(4 to 4, adds(milk(6, "cart", now - 30 * hour), 4, "r:1", now))
+        assertEquals(4, adds(milk(cart(6, at = now - 30 * hour)), 4, "r:1").first)
+        // Bought with an older version of the app: only the "last bought" fields are there.
+        val old = Item(id = "m", name = "Leite", nameKey = "leite", stock = 6, lastBought = now - hour, lastBoughtQty = 6, lastBoughtBy = "cart")
+        assertEquals(0, adds(old, 6, "r:1").first)
         // Two receipts with different lines have different keys.
         val a = pt.felipe.compras.logic.parseReceipt(listOf("CONTINENTE", "LEITE MEIO GORDO 1L   5,40", "TOTAL   5,40"))
         val b = pt.felipe.compras.logic.parseReceipt(listOf("CONTINENTE", "LEITE MEIO GORDO 1L   0,90", "TOTAL   0,90"))
         assertEquals(pt.felipe.compras.logic.receiptKey(a), pt.felipe.compras.logic.receiptKey(a.copy()))
         assertEquals(false, pt.felipe.compras.logic.receiptKey(a) == pt.felipe.compras.logic.receiptKey(b))
+    }
+
+    @Test fun `the same items are compared across shops`() {
+        fun item(id: String, qty: String = "", vararg prices: Pair<String, Double>) = Item(
+            id = id, name = id, nameKey = id, onList = true, qty = qty,
+            products = prices.associate { (m, v) -> m to MarketEntry(manual = v) },
+        )
+        val list = listOf(
+            item("leite", "6", "continente" to 0.89, "pingodoce" to 0.85, "auchan" to 0.95),
+            item("pao", "", "continente" to 1.29, "pingodoce" to 1.35),
+            item("queijo", "", "continente" to 2.49, "pingodoce" to 2.59, "auchan" to 2.19),
+            item("sal", "", "continente" to 0.50),
+            item("vela"),
+        )
+        val c = pt.felipe.compras.logic.compareShops(list, listOf("continente", "pingodoce", "auchan", "wells"))!!
+        // Only the leite and the queijo have a price at all three; wells has none.
+        assertEquals(listOf("pingodoce" to 7.69, "continente" to 7.83, "auchan" to 7.89), c.shops)
+        assertEquals(2 to 5, c.items to c.of)
+        // With one more item on the list, Auchan prices too few of them and is left out.
+        val longer = list + item("arroz", "", "continente" to 1.00, "pingodoce" to 1.10) + item("massa", "", "continente" to 1.00, "pingodoce" to 0.80)
+        assertEquals(listOf("pingodoce", "continente"), pt.felipe.compras.logic.compareShops(longer, listOf("continente", "pingodoce", "auchan"))!!.shops.map { it.first })
+        assertNull(pt.felipe.compras.logic.compareShops(list.takeLast(2), listOf("continente", "pingodoce")))
+    }
+
+    @Test fun `spending adds up per month and market`() {
+        val zone = java.time.ZoneId.of("UTC")
+        fun at(day: String) = java.time.LocalDate.parse(day).atStartOfDay(zone).toInstant().toEpochMilli()
+        fun p(day: String, market: String, qty: Int, price: Double?) = pt.felipe.compras.data.Purchase(at(day), market, qty, price, "r:x")
+        val items = listOf(
+            Item(id = "a", name = "a", nameKey = "a", bought = listOf(p("2026-10-03", "continente", 2, 1.50), p("2026-11-02", "continente", 1, 1.60))),
+            Item(id = "b", name = "b", nameKey = "b", bought = listOf(p("2026-11-05", "intermarche", 3, 2.00), p("2026-11-09", "", 1, null))),
+        )
+        val s = pt.felipe.compras.logic.spending(items, zone)
+        assertEquals(listOf("2026-11", "2026-10"), s.map { it.month })
+        assertEquals(7.60, s[0].total, 0.001)
+        assertEquals(listOf("intermarche" to 6.0, "continente" to 1.6), s[0].byMarket)
+        assertEquals(1, s[0].unpriced)
+        assertEquals(3.0, s[1].total, 0.001)
     }
 
     @Test fun `savings printed under a price that is already reduced are not taken off again`() {
