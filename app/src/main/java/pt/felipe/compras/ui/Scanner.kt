@@ -60,6 +60,11 @@ import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import android.util.Size
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import pt.felipe.compras.logic.SteadyRead
+import pt.felipe.compras.logic.validBarcode
 import java.util.concurrent.Executors
 
 /** Full-screen camera that returns the first product barcode it reads (EAN-13/8, UPC). The number can also be typed. */
@@ -134,32 +139,48 @@ private fun CameraPreview(continuous: Boolean, onCode: (String) -> Unit) {
             BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8, Barcode.FORMAT_UPC_A, Barcode.FORMAT_UPC_E).build(),
         )
         var reported = false
-        var lastAt = 0L
+        val steady = SteadyRead() // only a number read the same way several frames running counts (no blurry misreads)
         var disposed = false // closed before the camera was ready: don't switch it on afterwards
         val providerFuture = ProcessCameraProvider.getInstance(ctx)
         providerFuture.addListener({
             if (disposed) return@addListener
             val provider = providerFuture.get()
             val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
-            val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+            // The default 640x480 leaves a bar one or two pixels wide: a little blur then reads as a believable wrong digit.
+            val sharp = ResolutionSelector.Builder().setResolutionStrategy(
+                ResolutionStrategy(Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER),
+            ).build()
+            val analysis = ImageAnalysis.Builder().setResolutionSelector(sharp)
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
             analysis.setAnalyzer(executor) { proxy ->
                 val media = proxy.image
                 if (media == null || reported) { proxy.close(); return@setAnalyzer }
+                val turned = proxy.imageInfo.rotationDegrees % 180 != 0
+                val w = if (turned) proxy.height else proxy.width
+                val h = if (turned) proxy.width else proxy.height
                 scanner.process(InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees))
                     .addOnSuccessListener { codes ->
-                        val code = codes.firstNotNullOfOrNull { it.rawValue?.takeIf { v -> v.length >= 8 && v.all(Char::isDigit) } }
-                        val now = System.currentTimeMillis()
-                        if (code != null && !reported && !disposed && now - lastAt > 300) {
+                        val code = codes.firstNotNullOfOrNull { b ->
+                            val v = b.rawValue ?: return@firstNotNullOfOrNull null
+                            // A code cut by the frame's edge can decode as a shorter valid one: skip it.
+                            val box = b.boundingBox
+                            val cut = box != null && (box.left <= 2 || box.top <= 2 || box.right >= w - 2 || box.bottom >= h - 2)
+                            v.takeIf { it.length >= 8 && !cut && validBarcode(it, b.format == Barcode.FORMAT_UPC_E) }
+                        } ?: return@addOnSuccessListener
+                        val settled = steady.offer(code, System.currentTimeMillis())
+                        if (settled != null && !reported && !disposed) {
                             if (!continuous) reported = true
-                            lastAt = now
-                            ContextCompat.getMainExecutor(ctx).execute { latest(code) }
+                            ContextCompat.getMainExecutor(ctx).execute { latest(settled) }
                         }
                     }
                     .addOnCompleteListener { proxy.close() }
             }
             runCatching {
                 provider.unbindAll()
-                provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                val camera = provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                // Phone cameras can't focus closer than ~10 cm; a 2x zoom lets the code fill the frame from further away.
+                val max = camera.cameraInfo.zoomState.value?.maxZoomRatio ?: 1f
+                camera.cameraControl.setZoomRatio(minOf(2f, max))
             }
         }, ContextCompat.getMainExecutor(ctx))
         onDispose {
