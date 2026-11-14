@@ -107,7 +107,10 @@ fun Onboarding(vm: AppViewModel) {
 /** "Entrar com Google": Google's own account chooser. [onMessage] gets what happened, to show where toasts can't be. */
 @Composable
 fun GoogleButton(vm: AppViewModel, enabled: Boolean = true, onMessage: (String) -> Unit = { vm.say(it) }) {
-    val activity = LocalContext.current as? android.app.Activity
+    // Inside a sheet or dialog the context is a wrapper around the activity, not the activity itself.
+    val activity = LocalContext.current.let { c ->
+        generateSequence(c) { (it as? android.content.ContextWrapper)?.baseContext }.firstOrNull { it is android.app.Activity } as? android.app.Activity
+    }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     PrimaryButton(if (busy) "A entrar…" else "Entrar com Google", enabled = enabled && !busy && activity != null, modifier = Modifier.fillMaxWidth()) {
