@@ -83,4 +83,26 @@ class ReceiptTest {
         val invoice = listOf("Fatura simplificada FS 123/456", "NIF 502011475", "LEITE MIMOSA MG 1L  0,89", "TOTAL  0,89", "IVA 6%  0,05")
         assertEquals(true, looksLikeReceipt(invoice, parseReceipt(invoice)))
     }
+
+    /** An Auchan photo (rows as the phone read them, store details left out): the camera missed the beer's price. */
+    @Test fun auchanProductThatLostItsPriceGetsWhatTheTotalLeaves() {
+        val rows = listOf(
+            "AUCHAN UISEU", "FAT URA SIPLIFICADA  SQ:391087", "ORIGIHAL", "Ro. Cont.: CONSUMIOOR FINAL",
+            "IVA ARTIG0/4T/LT  PRECO  UALOR", "Charcutaria LS", "12 PEPPERONI 2X75G PORM  7.17", "3  X2,39",
+            "CervejaS", "I2 KAPUZINER WETSS", "4 volunes  Dib 20 264001", "TOTAL PAGO  10,46", "Visa  0,00", "TROC0",
+            "RESUMO DO IVA  &ASE  VALOR", "TAXA", "IVA Liquidado", "23,008 (12) 8,50  1.96", "TOTAL  8,50",
+        )
+        val r = parseReceipt(rows)
+        assertEquals("auchan", r.store)
+        assertEquals(10.46, r.total!!, 0.001)
+        assertEquals(listOf("PEPPERONI 2X75G PORM", "KAPUZINER WETSS"), r.lines.map { it.text })
+        assertEquals(3, r.lines[0].qty); assertEquals(2.39, r.lines[0].unitPrice, 0.001)
+        assertEquals(1, r.lines[1].qty); assertEquals(3.29, r.lines[1].price, 0.001)
+    }
+
+    /** Two products without a price: the total can't say which costs what, so neither is guessed. */
+    @Test fun twoUnpricedProductsAreNotGuessed() {
+        val rows = listOf("AUCHAN", "I2 PEPPERONI 2X75G  2,39", "I2 CERVEJA A", "I1 PAO B", "TOTAL PAGO  6,00")
+        assertEquals(listOf("PEPPERONI 2X75G"), parseReceipt(rows).lines.map { it.text })
+    }
 }

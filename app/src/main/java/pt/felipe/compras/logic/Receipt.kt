@@ -23,6 +23,8 @@ private val SKIP = listOf(
 )
 /** VAT class printed before a product: "(C) ", "C) ", "NS ". */
 private val VAT_MARK = Regex("""^(?:\(?[A-Z]\)|NS)\s+""")
+/** Auchan prints each product's tax class first: "I2 KAPUZINER WEISS" (OCR often reads the I as 1 or l). */
+private val AUCHAN_CODE = Regex("""^[I1l|][0-9]\s+""")
 private val DISCOUNT = listOf("desconto", "poupanca", "promocao", "oferta", "desc ")
 private val STORES = listOf(
     "continente" to listOf("continente", "modelo continente", "sonae"),
@@ -75,6 +77,7 @@ fun parseReceipt(rows: List<String>): Receipt {
     var pendingName: String? = null // a product row whose "N X price total" comes on the next row
     val taken = mutableMapOf<Int, Double>() // line -> what unsigned discount rows took off it
     var deposits = 0.0 // bottle deposits are charged but are not product lines
+    val unpriced = mutableListOf<String>() // Auchan product rows whose price the camera missed
 
     for (row in clean) {
         val k = nameKey(row)
@@ -97,6 +100,9 @@ fun parseReceipt(rows: List<String>): Receipt {
         if (price == null && !row.endsWith(":") && QTY.find(row) == null && !DATE.containsMatchIn(row) &&
             (VAT_MARK.containsMatchIn(row) || !isHeader(k))) {
             pendingName = VAT_MARK.replace(row, "").trim().takeIf { it.count(Char::isLetter) >= 3 }
+            // Auchan prints name and price on one row, so a coded row without a price lost it to the camera.
+            if (store == "auchan" && AUCHAN_CODE.containsMatchIn(row))
+                AUCHAN_CODE.replace(row, "").trim().takeIf { it.count(Char::isLetter) >= 3 }?.let { unpriced += it; pendingName = it }
             continue
         }
 
@@ -113,6 +119,7 @@ fun parseReceipt(rows: List<String>): Receipt {
             val pn = pendingName
             if (pn != null) {
                 pendingName = null
+                unpriced.remove(pn)
                 if (!nameKey(pn).contains("deposito")) out += ReceiptLine(pn, packs, lineTotal, r2(lineTotal / packs))
                 else deposits += lineTotal
                 continue
@@ -126,6 +133,7 @@ fun parseReceipt(rows: List<String>): Receipt {
         if (price == null) continue
         var name = PRICE_END.replace(row, "").trim()
         name = VAT_MARK.replace(name, "").replace(Regex("""\s+[A-Z]$"""), "").trim()
+        if (store == "auchan") name = AUCHAN_CODE.replace(name, "")
         if (name.count(Char::isLetter) < 3) continue
         val packs = pendingQty?.first ?: 1
         val lineTotal = price
@@ -141,6 +149,11 @@ fun parseReceipt(rows: List<String>): Receipt {
         if (kotlin.math.abs(net - due) > 0.015 && kotlin.math.abs(net + taken.values.sum() - due) <= 0.015) {
             for ((i, off) in taken) { val l = out[i]; val p = r2(l.price + off); out[i] = l.copy(price = p, unitPrice = r2(p / l.qty)) }
         }
+    }
+    // One product lost its price: the receipt's total tells what it was.
+    if (unpriced.size == 1 && due != null) {
+        val rest = r2(due - out.sumOf { it.price } - deposits)
+        if (rest > 0.0 && rest < due) out += ReceiptLine(unpriced[0], 1, rest, rest)
     }
     return Receipt(store, total, mergeRepeats(out), subtotal)
 }
