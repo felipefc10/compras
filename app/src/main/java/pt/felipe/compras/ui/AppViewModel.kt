@@ -113,9 +113,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _update.value?.let { prefs.edit().putLong("updateSeen", it.code).apply() }
     }
 
+    private val _installing = MutableStateFlow<Int?>(null)
+    /** While an update downloads: the percentage done (0 until the size is known); null otherwise. */
+    val installing: StateFlow<Int?> = _installing.asStateFlow()
+
+    /** "Atualizar": downloads the new build here and hands it to Android's installer. */
     fun openUpdate() {
         dismissUpdateAlert()
-        Updater.open(getApplication())
+        if (_installing.value != null) return
+        _installing.value = 0
+        viewModelScope.launch {
+            runCatching {
+                if (!Updater.signedIn) Updater.signIn()
+                Updater.install { _installing.value = it ?: 0 }
+            }.onFailure { e ->
+                val code = (e as? com.google.firebase.appdistribution.FirebaseAppDistributionException)?.errorCode
+                if (code != com.google.firebase.appdistribution.FirebaseAppDistributionException.Status.INSTALLATION_CANCELED)
+                    say("Não foi possível atualizar (${code?.name ?: e.javaClass.simpleName}). Tenta outra vez.")
+            }
+            _installing.value = null
+        }
     }
 
     private val _openError = MutableStateFlow<String?>(null)
