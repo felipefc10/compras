@@ -8,11 +8,47 @@
     {
       "client_info": {
         "mobilesdk_app_id": "1:247230081565:android:b28925e537e005b6af34f4",
-        "android_client_info": { "package_name": "pt.felipe.compras" }
+        "android_client_info": {
+          "package_name": "pt.felipe.compras"
+        }
       },
-      "oauth_client": [],
-      "api_key": [ { "current_key": "AIzaSyBgeWRyrN7OXXvy20SCYLjfaGI8fm7uAN0" } ],
-      "services": { "appinvite_service": { "other_platform_oauth_client": [] } }
+      "oauth_client": [
+        {
+          "client_id": "247230081565-2qq906vikqtme7si0lues472sditrjq2.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "pt.felipe.compras",
+            "certificate_hash": "9e3115cd5014facbb493eef57ffed98b8548cd26"
+          }
+        },
+        {
+          "client_id": "247230081565-53m80hueos20g8rv0rsuaa5bmqu98bs3.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "pt.felipe.compras",
+            "certificate_hash": "297a44d777faeee6904c81c2fabf8fdd20f205c3"
+          }
+        },
+        {
+          "client_id": "247230081565-qd6m19erlctahcrm3tnaici7tc791e3e.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCJBiyra7eftZdqtn2R-sJ-E2wegn5eAbk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "247230081565-qd6m19erlctahcrm3tnaici7tc791e3e.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
     }
   ],
   "configuration_version": "1"
