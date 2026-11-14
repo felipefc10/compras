@@ -27,6 +27,17 @@ object Updater {
     /** The newest build if it is newer than the one installed. */
     suspend fun check(): Release? = dist.checkForNewRelease().await()?.let { Release(it.versionCode, it.displayVersion) }
 
+    /**
+     * Downloads the newest build and opens Android's installer with it, no browser involved.
+     * [progress] gets the percentage downloaded (null while the size isn't known yet).
+     */
+    suspend fun install(progress: (Int?) -> Unit) {
+        dist.updateApp().addOnProgressListener { p ->
+            val total = p.apkFileTotalBytes
+            progress(if (total > 0) (p.apkBytesDownloaded * 100 / total).toInt() else null)
+        }.await()
+    }
+
     /** Opens App Tester (or its web page when the app isn't installed), where the new build is one tap away. */
     fun open(ctx: Context) {
         val intent = ctx.packageManager.getLaunchIntentForPackage(TESTER_APP) ?: Intent(Intent.ACTION_VIEW, Uri.parse(TESTER_WEB))

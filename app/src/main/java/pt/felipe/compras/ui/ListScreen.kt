@@ -750,12 +750,13 @@ fun Stepper(n: Int, onChange: (Int) -> Unit, label: String, min: Int = 0) {
     }
 }
 
-/** "Nova versão" card: one tap opens App Tester on the new build. */
+/** "Nova versão" card: one tap downloads the new build and opens Android's installer. */
 @Composable
 fun UpdateBanner(vm: AppViewModel) {
     val p = LocalPalette.current
     val rel by vm.update.collectAsState()
     val r = rel ?: return
+    val installing by vm.installing.collectAsState()
     Row(
         Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.act)
             .clickable(role = Role.Button) { vm.openUpdate() }.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -763,9 +764,12 @@ fun UpdateBanner(vm: AppViewModel) {
     ) {
         Column(Modifier.weight(1f)) {
             Text("Nova versão: ${r.name}", color = p.actInk, fontWeight = FontWeight.Bold)
-            Text("Toca para atualizar. A lista e os dados ficam.", color = p.actInk.copy(alpha = 0.85f), fontSize = 13.sp)
+            Text(
+                if (installing != null) "A descarregar… depois o Android pede para instalar." else "Toca para atualizar. A lista e os dados ficam.",
+                color = p.actInk.copy(alpha = 0.85f), fontSize = 13.sp,
+            )
         }
-        Text("ATUALIZAR", color = p.actInk, fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+        Text(installing?.let { "$it%" } ?: "ATUALIZAR", color = p.actInk, fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
     }
 }
 
