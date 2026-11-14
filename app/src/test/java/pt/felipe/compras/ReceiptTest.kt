@@ -105,4 +105,61 @@ class ReceiptTest {
         val rows = listOf("AUCHAN", "I2 PEPPERONI 2X75G  2,39", "I2 CERVEJA A", "I1 PAO B", "TOTAL PAGO  6,00")
         assertEquals(listOf("PEPPERONI 2X75G"), parseReceipt(rows).lines.map { it.text })
     }
+
+    /** Camera slips seen on photographed receipts, whatever the store. */
+    @Test fun ocrSlipsAroundTheTotal() {
+        // A stray digit glued to TOTAL.
+        val glued = parseReceipt(listOf("PINGO DOCE", "LEITE MG 1L  0,89", "3ToTAL A PAGAR  0,89"))
+        assertEquals(0.89, glued.total!!, 0.001)
+        assertEquals(listOf("LEITE MG 1L"), glued.lines.map { it.text })
+        // The amount misread with junk in front: the bare amount on the next row is the real one.
+        val junk = parseReceipt(listOf("CONTINENTE", "(C) PAO  1,20", "(A) OVOS  2,10", "TOTAL  )i3,30", "3,30", "MULTIBANCO  3,30"))
+        assertEquals(3.30, junk.total!!, 0.001)
+        assertEquals(2, junk.lines.size)
+        // A normal total is unaffected, with or without a euro sign or colon.
+        assertEquals(4.5, parseReceipt(listOf("MERCADONA", "PAN  4,50", "TOTAL: 4,50 €")).total!!, 0.001)
+    }
+
+    @Test fun quantityRowWithTheXLost() {
+        // The printed line total agrees: kept.
+        val ok = parseReceipt(listOf("PINGO DOCE", "IOGURTE NATURAL", "4  0,35  1,40", "TOTAL  1,40"))
+        assertEquals(4, ok.lines.single().qty); assertEquals(1.40, ok.lines.single().price, 0.001)
+        // The line total misread (7,17 as 1,17): packs x unit price is used instead.
+        val misread = parseReceipt(listOf("AUCHAN", "I2 PEPPERONI 2X75G", "3  2.39  1.17", "TOTAL PAGO  7,17"))
+        assertEquals(3, misread.lines.single().qty); assertEquals(7.17, misread.lines.single().price, 0.001)
+        // A row with a date or other numbers is not taken for a quantity row.
+        assertEquals(0, parseReceipt(listOf("CONTINENTE", "13 11 2026  21:08")).lines.size)
+    }
+
+    @Test fun storeNameWithItsFirstLetterMisread() {
+        assertEquals("auchan", parseReceipt(listOf("HUCHAN UISEU", "I2 PAO  1,00", "TOTAL PAGO  1,00")).store)
+    }
+
+    /** The paid amount is printed twice (TOTAL and the card row); the VAT table's TOTAL is a different, smaller one. */
+    @Test fun paidTotalWinsOverTheVatTablesTotal() {
+        val rows = listOf("AUCHAN", "I2 PAO  1,00", "I2 LEITE  2,00", "TOTAL PAG0  )3,00", "Visa  3,00", "TROCO  0,00",
+            "RESUMO DO IVA", "6,00% (I1)  2,83  0,17", "TOTAL  2,83  0,17")
+        assertEquals(3.00, parseReceipt(rows).total!!, 0.001)
+        // With the TOTAL row unreadable, the card row still tells what was paid.
+        val noTotal = listOf("CONTINENTE", "(C) PAO  1,00", "(A) LEITE  2,00", "T0TAL A PAGAR", "MULTIBANCO  3,00", "IVA 6%  0,17")
+        assertEquals(3.00, parseReceipt(noTotal).total!!, 0.001)
+    }
+
+    @Test fun misreadLineTotalIsSettledByTheReceiptTotal() {
+        // "3 X 2,39 1,17": the printed 7,17 misread. The receipt's total says packs x price was right.
+        val r = parseReceipt(listOf("PINGO DOCE", "PEPPERONI 2X75G", "3 X 2,39  1,17", "LEITE  0,89", "TOTAL A PAGAR  8,06"))
+        assertEquals(listOf(7.17, 0.89), r.lines.map { it.price })
+        // When the printed line total is the one that adds up, it stays.
+        val ok = parseReceipt(listOf("PINGO DOCE", "QUEIJO 0,250 kg X 9,99  2,50", "TOTAL A PAGAR  2,50"))
+        assertEquals(2.50, ok.lines.single().price, 0.001)
+    }
+
+    /** The TOTAL row unreadable: the card row still says what was paid, and the VAT table's TOTAL doesn't win. */
+    @Test fun cardRowCarriesTheTotalWhenTotalIsGarbled() {
+        val rows = listOf("AUCHAN", "I2 PEPPERONI 2X75G", "3  X2,39  7.17", "I2 CERVEJA WEISS", "ora PDID 20 20400",
+            "Visa  10,46", "TROCO  0,00", "RESUMO DO IVA", "23,00% (I2)  8,50", "1.96", "TOTAL  8,50")
+        val r = parseReceipt(rows)
+        assertEquals(10.46, r.total!!, 0.001)
+        assertEquals(listOf(7.17, 3.29), r.lines.map { it.price })
+    }
 }

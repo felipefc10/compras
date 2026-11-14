@@ -204,6 +204,7 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
         }
     }
     UpdateAlert(vm)
+    CrashAlert(vm)
 
     editing?.let { id ->
         val item = snap.items.firstOrNull { it.id == id }
@@ -771,6 +772,20 @@ fun UpdateBanner(vm: AppViewModel) {
         }
         Text(installing?.let { "$it%" } ?: "ATUALIZAR", color = p.actInk, fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
     }
+}
+
+/** After the app closed by itself: offers to share what went wrong. */
+@Composable
+fun CrashAlert(vm: AppViewModel) {
+    val crash by vm.lastCrash.collectAsState()
+    if (crash == null) return
+    AlertDialog(
+        onDismissRequest = { vm.dismissCrash() },
+        title = { Text("A Compras fechou com um erro") },
+        text = { Text("Da última vez a app fechou sozinha. Partilha o erro para ser corrigido: vai só o texto técnico do erro, sem a tua lista.") },
+        confirmButton = { TextButton(onClick = { vm.shareCrash() }) { Text("Partilhar erro") } },
+        dismissButton = { TextButton(onClick = { vm.dismissCrash() }) { Text("Ignorar") } },
+    )
 }
 
 /** The alert when a newer version is out. "Depois" keeps quiet until the next version; the card stays. */

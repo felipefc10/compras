@@ -68,8 +68,8 @@ dependencies {
     implementation("com.google.firebase:firebase-firestore")
     implementation("com.google.firebase:firebase-auth")
     // Private updates: "is there a newer build?" for invited Google accounts (the install is done by App Tester)
-    implementation("com.google.firebase:firebase-appdistribution-api:16.0.0-beta14")
-    implementation("com.google.firebase:firebase-appdistribution:16.0.0-beta14")
+    implementation("com.google.firebase:firebase-appdistribution-api:16.0.0-beta21")
+    implementation("com.google.firebase:firebase-appdistribution:16.0.0-beta21")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
     // Google sign-in, so a list can name the accounts allowed to open it
     implementation("androidx.credentials:credentials:1.3.0")

@@ -113,6 +113,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _update.value?.let { prefs.edit().putLong("updateSeen", it.code).apply() }
     }
 
+    private val _lastCrash = MutableStateFlow(
+        runCatching { pt.felipe.compras.ComprasApp.crashFile(app).takeIf { it.exists() }?.readText() }.getOrNull(),
+    )
+    /** The error from the last time the app closed by itself, until shared or dismissed. */
+    val lastCrash: StateFlow<String?> = _lastCrash.asStateFlow()
+
+    fun dismissCrash() {
+        runCatching { pt.felipe.compras.ComprasApp.crashFile(getApplication()).delete() }
+        _lastCrash.value = null
+    }
+
+    fun shareCrash() {
+        val text = _lastCrash.value ?: return
+        val ctx = getApplication<Application>()
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(android.content.Intent.EXTRA_SUBJECT, "Erro na Compras").putExtra(android.content.Intent.EXTRA_TEXT, text)
+        ctx.startActivity(android.content.Intent.createChooser(send, "Partilhar o erro").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        dismissCrash()
+    }
+
     private val _installing = MutableStateFlow<Int?>(null)
     /** While an update downloads: the percentage done (0 until the size is known); null otherwise. */
     val installing: StateFlow<Int?> = _installing.asStateFlow()

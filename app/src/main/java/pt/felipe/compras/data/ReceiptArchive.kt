@@ -21,11 +21,8 @@ object ReceiptArchive {
 
     /** A JPEG of at most ~600 KB: sharp enough to re-read later, small enough to keep many on the phone. */
     fun compress(ctx: Context, uri: Uri): ByteArray? = runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        ctx.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, bounds) }
-        var sample = 1
-        while (bounds.outWidth / sample > 2400) sample *= 2
-        val bmp = ctx.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }!!
+        // The right way up: the saved copy has no orientation note, so a sideways photo would stay sideways.
+        val bmp = Photos.upright(ctx, uri, 2400)!!
         var w = bmp.width.coerceAtMost(1600)
         var quality = 82
         while (true) {
