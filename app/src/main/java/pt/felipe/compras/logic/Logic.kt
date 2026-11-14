@@ -264,6 +264,51 @@ fun guessCategory(name: String, items: List<Item>): String {
 
 /* ---------------- scanning at home ---------------- */
 
+/**
+ * True when the last digit is the right GS1 check digit (EAN-13, EAN-8, UPC-A, or an 8-digit UPC-E, whose check
+ * digit belongs to its long UPC-A form).
+ */
+fun validBarcode(code: String, upcE: Boolean = false): Boolean {
+    if (code.isEmpty() || !code.all(Char::isDigit)) return false
+    val full = if (upcE) expandUpcE(code) ?: return false else code
+    if (full.length !in setOf(8, 12, 13, 14)) return false
+    val body = full.dropLast(1)
+    val sum = body.reversed().withIndex().sumOf { (i, c) -> (c - '0') * if (i % 2 == 0) 3 else 1 }
+    return (10 - sum % 10) % 10 == full.last() - '0'
+}
+
+private fun expandUpcE(e: String): String? {
+    if (e.length != 8 || e[0] !in "01") return null
+    val d = e.substring(1, 7)
+    val mid = when (d[5]) {
+        '0', '1', '2' -> d.substring(0, 2) + d[5] + "0000" + d.substring(2, 5)
+        '3' -> d.substring(0, 3) + "00000" + d.substring(3, 5)
+        '4' -> d.substring(0, 4) + "00000" + d[4]
+        else -> d.substring(0, 5) + "0000" + d[5]
+    }
+    return e[0] + mid + e[7]
+}
+
+/**
+ * Takes a barcode only once the camera has read the same number [need] times within [windowMs], and no other number
+ * is competing: a frame still out of focus can decode one or two digits wrong and still pass the check digit.
+ * 12- and 13-digit forms of one code (UPC-A / EAN-13) count as the same.
+ */
+class SteadyRead(private val need: Int = 3, private val windowMs: Long = 1000) {
+    private val seen = ArrayDeque<Pair<String, Long>>()
+    /** Feeds one read; returns the code when it's settled, else null. */
+    fun offer(code: String, now: Long): String? {
+        while (seen.isNotEmpty() && now - seen.first().second > windowMs) seen.removeFirst()
+        val key = code.trimStart('0')
+        seen.addLast(key to now)
+        val votes = seen.groupingBy { it.first }.eachCount()
+        val rival = votes.any { (k, n) -> k != key && n >= 2 }
+        if ((votes[key] ?: 0) < need || rival) return null
+        seen.clear() // the next code starts from zero
+        return code
+    }
+}
+
 /** Tally for "Arrumar compras": scans of the same barcode within [gapMs] are one physical scan (camera bounce). */
 class PutAway(private val gapMs: Long = 1500) {
     private var last = ""
