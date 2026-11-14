@@ -344,22 +344,51 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val tapped = mutableMapOf<String, Pair<Long, Int>>() // item id -> (item version tapped on, sum of those taps)
 
     /** −1 / +1 at home. Counts are increments, so two phones tapping at once both count. */
-    fun adjustStock(item: Item, delta: Int) {
+    fun adjustStock(item: Item, delta: Int, quiet: Boolean = false): Used? {
         // Fast taps arrive before the row has refreshed: count the ones already made on this same copy of
         // the item, so the count can't go below zero and the message shows the right number.
         val (version, sum) = tapped[item.id]?.takeIf { it.first == item.updatedAt } ?: (item.updatedAt to 0)
         val cur = (item.stock ?: 0) + sum
-        if (cur + delta < 0) return
+        if (cur + delta < 0) return null
         tapped[item.id] = version to sum + delta
         val fields = mutableMapOf<String, Any?>("stock" to FieldValue.increment(delta.toLong()), "snoozed" to false)
-        if (delta < 0) fields["used"] = (item.used + List(-delta) { System.currentTimeMillis() }).takeLast(40)
+        val stamps = if (delta < 0) newStamps(-delta) else emptyList()
+        if (stamps.isNotEmpty()) fields["used"] = addUses(item, stamps)
         patch(item.id, fields)
         val after = cur + delta
+        val undo = {
+            val back = mutableMapOf<String, Any?>("stock" to FieldValue.increment(-delta.toLong()))
+            // The use is taken back too, or "how fast you go through it" would count a pack you didn't use.
+            if (stamps.isNotEmpty()) back["used"] = FieldValue.arrayRemove(*stamps.toTypedArray())
+            patch(item.id, back)
+        }
         val low = item.minStock > 0 && after < item.minStock && !item.onList
-        say("${item.name}: $after em casa" + if (low) " · vai para a lista" else "") {
-            patch(item.id, mapOf("stock" to FieldValue.increment(-delta.toLong())))
+        if (!quiet) say("${item.name}: $after em casa" + if (low) " · vai para a lista" else "", undo)
+        return Used(after, low, undo)
+    }
+
+    /** [n] packs used up at once (a code linked after the "Gastei" scan); one message, one undo for all. */
+    fun usedMany(item: Item, n: Int) {
+        val all = List(n.coerceAtLeast(1)) { usedOne(item, quiet = true) }
+        val last = all.last()
+        say("${item.name}: " + (if (n > 1) "−$n · " else "") + "${last.left} em casa" + if (last.toList) " · vai para a lista" else "") {
+            all.forEach { it.undo() }
         }
     }
+
+    /** One use recorded: the count left at home, whether that sends it to the list, and how to take it back. */
+    data class Used(val left: Int, val toList: Boolean, val undo: () -> Unit)
+
+    private var lastStamp = 0L
+    /** Distinct times for uses (an array can't hold the same value twice, and undo removes by value). */
+    private fun newStamps(n: Int): List<Long> = List(n) { lastStamp = maxOf(System.currentTimeMillis(), lastStamp + 1); lastStamp }
+
+    /**
+     * Adds uses without rewriting the list, so two quick uses from a not-yet-refreshed copy of the item both
+     * count. Only when the list is full is it rewritten, to keep the newest 40.
+     */
+    private fun addUses(item: Item, stamps: List<Long>): Any =
+        if (item.used.size + stamps.size > 40) (item.used + stamps).takeLast(40) else FieldValue.arrayUnion(*stamps.toTypedArray())
 
     /** Typed correction of the count at home (undo restores the old number). */
     fun correctStock(item: Item, n: Int) {
@@ -424,10 +453,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * After a barcode is linked at home: finds that product at every online market of the list and saves it
-     * there with today's price, so the item is ready to buy wherever the brand is sold.
+     * there with today's price, so the item is ready to buy wherever the brand is sold. [except] is a market
+     * already set by hand (a price you typed there isn't replaced).
      */
-    fun assignMarkets(itemId: String, ean: String, known: Product?) = viewModelScope.launch {
-        val (byCode, byName) = _snap.value?.meta?.markets.orEmpty().filter { it.id in Stores.ONLINE }.partition { it.id in Stores.BARCODE }
+    fun assignMarkets(itemId: String, ean: String, known: Product?, except: String? = null) = viewModelScope.launch {
+        val (byCode, byName) = _snap.value?.meta?.markets.orEmpty().filter { it.id in Stores.ONLINE && it.id != except }.partition { it.id in Stores.BARCODE }
         suspend fun look(markets: List<Market>, like: Product?) =
             markets.map { m -> async { m to runCatching { productAt(stores, m.id, ean, like) }.getOrNull() } }
                 .awaitAll().mapNotNull { (m, p) -> p?.let { m to it.copy(qty = packQty(it)) } }
@@ -452,12 +482,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** A scan at home means one pack used up. Undo in the toast. An untracked item starts being tracked at 0. */
-    fun usedOne(item: Item) {
-        if ((item.stock ?: 0) > 0) { adjustStock(item, -1); return }
-        val fields = mutableMapOf<String, Any?>("used" to (item.used + System.currentTimeMillis()).takeLast(40))
+    fun usedOne(item: Item, quiet: Boolean = false): Used {
+        if ((item.stock ?: 0) > 0) adjustStock(item, -1, quiet)?.let { return it }
+        // Nothing left to take away (or a quick second scan already took the last one): the use still counts.
+        val stamps = newStamps(1)
+        val fields = mutableMapOf<String, Any?>("used" to addUses(item, stamps))
         if (item.stock == null) fields["stock"] = 0
         patch(item.id, fields)
-        say("${item.name}: 0 em casa" + if (item.minStock > 0 && !item.onList) " · vai para a lista" else "")
+        val undo = { patch(item.id, mapOf("used" to FieldValue.arrayRemove(*stamps.toTypedArray()))) }
+        val low = item.minStock > 0 && !item.onList
+        if (!quiet) say("${item.name}: 0 em casa" + if (low) " · vai para a lista" else "", undo)
+        return Used(0, low, undo)
     }
 
     /**
@@ -743,6 +778,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return ScanResult.Unknown(ean, runCatching { stores.byBarcode(market, ean) }.getOrNull())
     }
 
+    /** What a store said the scanned code is; null for the stand-in made when no store knew it (named by hand). */
+    private fun storeFound(p: Product): Product? = p.takeIf { it.id != it.ean }
+
     /** Links a scanned product to an existing item at the current market and puts the item in the cart. */
     fun linkScan(itemId: String, product: Product, price: Double?) {
         val market = _view.value
@@ -760,6 +798,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (product.ean.isNotBlank()) fields["eans"] = FieldValue.arrayUnion(product.ean)
         patch(itemId, fields)
         say("${item.name} no carrinho")
+        // Same as linking at home: the product is found at the other stores too, ready to compare and buy there.
+        if (product.ean.isNotBlank()) assignMarkets(itemId, product.ean, storeFound(product), except = market)
     }
 
     /** Creates a new item from a scanned product (already in the cart). */
@@ -775,6 +815,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             onList = true, inCart = true, cartAt = System.currentTimeMillis(), addedAt = System.currentTimeMillis(),
         ))
         say("${name.trim()} no carrinho")
+        if (product.ean.isNotBlank()) assignMarkets(newId, product.ean, storeFound(product), except = market)
     }
 
     /* ---------- background price refresh (items on the list, at most once per ~day) ---------- */
