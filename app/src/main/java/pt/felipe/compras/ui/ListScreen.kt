@@ -264,13 +264,10 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
             receipt = null
         }
     }
-    if (homeScanning) BarcodeScanner(title = "Gastei: lê o código", onClose = { homeScanning = false }, onResult = { ean ->
+    if (homeScanning) UseUpScanner(vm, snap.items) { unknown ->
         homeScanning = false
-        scope.launch {
-            val (item, _) = vm.lookupHome(ean)
-            if (item != null) vm.usedOne(item) else linkQueue = listOf(Triple(ean, 1, false))
-        }
-    })
+        linkQueue = unknown.map { (ean, n) -> Triple(ean, n, false) }
+    }
     if (putAway) PutAwayScanner(vm, snap.items) { unknown ->
         putAway = false
         linkQueue = unknown.map { (ean, n) -> Triple(ean, n, true) }
@@ -282,7 +279,7 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
                 if (fromPutAway) {
                     val added = vm.putAwayMany(snap.items.firstOrNull { it.id == item.id } ?: item, n)
                     vm.say(if (added > 0) "${item.name}: +$added em casa" else "${item.name}: já contado nas compras")
-                } else vm.usedOne(snap.items.firstOrNull { it.id == item.id } ?: item)
+                } else vm.usedMany(snap.items.firstOrNull { it.id == item.id } ?: item, n)
             }
         }
     }

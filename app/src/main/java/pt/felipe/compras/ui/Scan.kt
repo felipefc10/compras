@@ -111,6 +111,11 @@ fun PricePrompt(vm: AppViewModel, item: Item, market: Market, onClose: () -> Uni
                 PrimaryButton("Guardar", enabled = parsePrice(price) != null, modifier = Modifier.weight(1f)) {
                     vm.savePriceAt(item.id, market.id, parsePrice(price)!!, product)
                     vm.say("Preço guardado para ${market.name}")
+                    // A scanned code is remembered, and the product is looked up at the other stores too.
+                    product?.ean?.takeIf { it.isNotBlank() }?.let { ean ->
+                        vm.linkEan(item, ean)
+                        vm.assignMarkets(item.id, ean, product.takeIf { it?.id != ean }, except = market.id)
+                    }
                     onClose()
                 }
             }

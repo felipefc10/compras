@@ -192,3 +192,88 @@ fun PutAwayScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, I
         }
     }
 }
+
+/**
+ * "Gastei": the camera stays open and every scan is one pack used up (−1 at home), with a beep and a buzz.
+ * The last one can be taken back. Unknown barcodes are collected and linked once, at the end ([onFinish]).
+ */
+@Composable
+fun UseUpScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, Int>) -> Unit) {
+    val p = LocalPalette.current
+    val view = LocalView.current
+    val tally = remember { PutAway() } // same camera-bounce rule: one pack in view is one scan
+    val used = remember { linkedMapOf<String, Int>() } // item id -> packs used in this session
+    var version by remember { mutableIntStateOf(0) }
+    var flash by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var last by remember { mutableStateOf<Pair<String, AppViewModel.Used>?>(null) } // item id + how to undo it
+    val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70) }.getOrNull() }
+    DisposableEffect(Unit) { onDispose { tone?.release() } }
+    LaunchedEffect(flash) { if (flash != null) { delay(2500); flash = null; last = null } }
+    val byId = items.associateBy { it.id }
+    val total = used.values.sum() + tally.unknown.values.sum()
+
+    BarcodeScanner(
+        title = "Gastei",
+        continuous = true,
+        onClose = { onFinish(tally.unknown.toMap()) },
+        onResult = { ean ->
+            if (tally.accept(ean, System.currentTimeMillis())) {
+                val hit = pt.felipe.compras.logic.findByEan(items, ean, null)?.first
+                if (hit != null) {
+                    val now = items.firstOrNull { it.id == hit.id } ?: hit
+                    val u = vm.usedOne(now, quiet = true)
+                    used[hit.id] = (used[hit.id] ?: 0) + 1
+                    last = hit.id to u
+                    flash = "−1 ${hit.name} · ${u.left} em casa" + (if (u.toList) " · vai para a lista" else "") to true
+                    tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                } else {
+                    tally.unknownScan(ean)
+                    last = null
+                    flash = "Código novo · liga no fim" to false
+                    tone?.startTone(ToneGenerator.TONE_PROP_NACK, 200)
+                    view.performHapticFeedback(HapticFeedbackConstants.REJECT)
+                }
+                version++
+            }
+        },
+    ) {
+        @Suppress("UNUSED_EXPRESSION") version // recompose on each scan
+        flash?.let { (msg, ok) ->
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(12.dp))
+                    .background(if (ok) p.ok else p.warn).padding(start = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(msg, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(vertical = 10.dp))
+                last?.let { (id, u) ->
+                    Text(
+                        "Desfazer", color = Color.White, fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) {
+                            u.undo()
+                            used[id]?.let { n -> if (n > 1) used[id] = n - 1 else used.remove(id) }
+                            last = null; flash = null; version++
+                        }.padding(horizontal = 14.dp, vertical = 13.dp),
+                    )
+                }
+            }
+        }
+        Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("GASTOS", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = Color.White, modifier = Modifier.weight(1f))
+                Text("$total lidos", color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp)
+            }
+            if (total == 0) Text("Lê cada produto que acabou ou abriste. Cada leitura conta −1 em casa.", color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
+            for ((id, n) in used.entries.toList().takeLast(4)) Row(Modifier.padding(top = 4.dp)) {
+                Text(byId[id]?.name ?: "?", color = Color.White, modifier = Modifier.weight(1f))
+                Text("−$n", color = p.warn, fontWeight = FontWeight.Bold)
+            }
+            if (tally.unknown.isNotEmpty()) Text(
+                "${tally.unknown.values.sum()} por ligar no fim", color = p.tag, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp),
+            )
+            Box(Modifier.padding(top = 10.dp)) {
+                PrimaryButton(if (total == 0) "Fechar" else "Terminar · $total lidos", modifier = Modifier.fillMaxWidth()) { onFinish(tally.unknown.toMap()) }
+            }
+        }
+    }
+}
