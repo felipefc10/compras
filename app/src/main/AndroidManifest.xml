@@ -9,6 +9,9 @@
          these come with the update library and are not needed. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove" />
+    <!-- Keeps the app awake while an update downloads, so leaving the app doesn't restart it (UpdateService). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
@@ -49,6 +52,12 @@
                 <data android:mimeType="application/pdf" />
             </intent-filter>
         </activity>
+        <service android:name=".data.UpdateService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <!-- The update library's install step needs an AppCompat theme; without one it crashes as it opens. -->
+        <activity
+            android:name="com.google.firebase.appdistribution.impl.InstallActivity"
+            android:theme="@style/Theme.Compras.Install"
+            tools:replace="android:theme" />
             <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"
