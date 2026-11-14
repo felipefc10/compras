@@ -277,15 +277,29 @@ fun SettingsSheet(vm: AppViewModel, snap: Snapshot, onClose: () -> Unit) {
             Spending(snap.items, markets)
 
             SectionLabel("Talões", Modifier.padding(top = 18.dp, bottom = 4.dp))
-            val saved = remember { pt.felipe.compras.data.ReceiptArchive.count(ctx) }
+            var recount by remember { mutableStateOf(0) }
+            val saved = remember(recount) { pt.felipe.compras.data.ReceiptArchive.count(ctx) }
+            val exported = remember(recount) { pt.felipe.compras.data.ReceiptArchive.exportedCount(ctx) }
+            var confirmDelete by remember { mutableStateOf(false) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     if (saved == 1) "1 talão guardado neste telemóvel" else "$saved talões guardados neste telemóvel",
                     color = p.ink, modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { vm.exportReceipts() }, enabled = saved > 0) { Text("Exportar") }
+                TextButton(onClick = { vm.exportReceipts { recount++ } }, enabled = saved > 0) { Text("Exportar") }
             }
             Text("Fotos, texto lido e as tuas correções, num ZIP para partilhar e melhorar a leitura.", color = p.muted, fontSize = 13.sp)
+            if (exported > 0) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                Text(if (exported == 1) "1 já exportado" else "$exported já exportados", color = p.muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = { confirmDelete = true }) { Text("Apagar exportados", color = p.danger) }
+            }
+            if (confirmDelete) AlertDialog(
+                onDismissRequest = { confirmDelete = false },
+                title = { Text(if (exported == 1) "Apagar 1 talão?" else "Apagar $exported talões?") },
+                text = { Text("As fotos e o texto lido dos talões já exportados saem deste telemóvel, sem volta. Os preços e as compras que já registaste na lista ficam.") },
+                confirmButton = { TextButton(onClick = { confirmDelete = false; vm.deleteExportedReceipts { recount++ } }) { Text("Apagar", color = p.danger) } },
+                dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } },
+            )
         }
     }
 

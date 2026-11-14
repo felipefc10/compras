@@ -51,18 +51,43 @@ object ReceiptArchive {
             id
         }
 
-    fun count(ctx: Context): Int = dir(ctx).listFiles { x -> x.name.endsWith(".json") }?.size ?: 0
+    private fun ids(ctx: Context): Set<String> =
+        dir(ctx).listFiles { x -> x.name.endsWith(".json") }.orEmpty().map { it.nameWithoutExtension }.toSet()
+
+    fun count(ctx: Context): Int = ids(ctx).size
+
+    /** The receipts already put in an export ZIP (kept outside the receipts folder so it never ends up in one). */
+    private fun exportedFile(ctx: Context) = File(ctx.filesDir, "receipts-exported.txt")
+    private fun exported(ctx: Context): Set<String> =
+        exportedFile(ctx).takeIf { it.exists() }?.readLines()?.filter { it.isNotBlank() }?.toSet().orEmpty()
+
+    /** How many saved receipts have been exported at least once. */
+    fun exportedCount(ctx: Context): Int = (ids(ctx) intersect exported(ctx)).size
+
+    /**
+     * Deletes the receipts that were exported: their photo or PDF and what was read. Prices and purchases already
+     * applied to the list stay. Returns how many were deleted.
+     */
+    suspend fun deleteExported(ctx: Context): Int = withContext(Dispatchers.IO) {
+        val gone = ids(ctx) intersect exported(ctx)
+        for (f in dir(ctx).listFiles().orEmpty()) if (f.nameWithoutExtension in gone) f.delete()
+        File(File(ctx.cacheDir, "receipts"), "talaos-compras.zip").delete()
+        exportedFile(ctx).writeText((exported(ctx) - gone).joinToString("\n"))
+        gone.size
+    }
 
     /** All saved receipts in one ZIP (photos + JSON + a short README), ready to share. */
     suspend fun exportZip(ctx: Context): File = withContext(Dispatchers.IO) {
         val out = File(File(ctx.cacheDir, "receipts").apply { mkdirs() }, "talaos-compras.zip")
+        val files = dir(ctx).listFiles().orEmpty().sortedBy { it.name }
         java.util.zip.ZipOutputStream(out.outputStream()).use { z ->
             z.putNextEntry(java.util.zip.ZipEntry("LEIA-ME.txt"))
             z.write(README.toByteArray()); z.closeEntry()
-            for (f in dir(ctx).listFiles().orEmpty().sortedBy { it.name }) {
+            for (f in files) {
                 z.putNextEntry(java.util.zip.ZipEntry(f.name)); f.inputStream().use { it.copyTo(z) }; z.closeEntry()
             }
         }
+        exportedFile(ctx).writeText((exported(ctx) + files.filter { it.name.endsWith(".json") }.map { it.nameWithoutExtension }).joinToString("\n"))
         out
     }
 
