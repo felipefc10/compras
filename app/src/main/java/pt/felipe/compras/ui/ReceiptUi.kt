@@ -79,23 +79,68 @@ import pt.felipe.compras.logic.matchReceipt
 import pt.felipe.compras.logic.parseReceipt
 import java.io.File
 
-/** Reads the text of a receipt photo on the phone, one printed row per line (description and price joined). */
-suspend fun ocrRows(ctx: Context, uri: Uri): List<String> =
-    ocrRows(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { InputImage.fromFilePath(ctx, uri) }) // decoding a photo is slow
+/**
+ * Reads the text of a receipt photo on the phone, one printed row per line (description and price joined).
+ * The photo is turned the right way up first. When what was read doesn't add up to the receipt's own total,
+ * it is read again in high contrast (faded print darkened, logos behind the text whitened) and the better read wins.
+ */
+suspend fun ocrRows(ctx: Context, uri: Uri): List<String> {
+    val Default = kotlinx.coroutines.Dispatchers.Default
+    val bmp = kotlinx.coroutines.withContext(Default) { pt.felipe.compras.data.Photos.upright(ctx, uri, 3200) }
+        ?: return ocrRows(kotlinx.coroutines.withContext(Default) { InputImage.fromFilePath(ctx, uri) })
+    try {
+        val first = ocrRows(InputImage.fromBitmap(bmp, 0))
+        val r1 = parseReceipt(first)
+        if (addsUp(r1)) return first
+        val sharp = kotlinx.coroutines.withContext(Default) { pt.felipe.compras.data.Photos.contrast(bmp) }
+        val second = try { ocrRows(InputImage.fromBitmap(sharp, 0)) } finally { sharp.recycle() }
+        val r2 = parseReceipt(second)
+        return when {
+            addsUp(r2) -> second
+            r2.lines.size > r1.lines.size -> second
+            else -> first
+        }
+    } finally { bmp.recycle() }
+}
+
+/** The read lines add up to what the receipt says was due. */
+private fun addsUp(r: Receipt): Boolean {
+    val due = r.subtotal ?: r.total ?: return false
+    return r.lines.isNotEmpty() && kotlin.math.abs(r.lines.sumOf { it.price } - due) <= 0.02
+}
 
 suspend fun ocrRows(image: InputImage): List<String> {
     val text = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image).await()
-    // Description and price are often separate blocks: regroup ML Kit's lines into printed rows by height.
-    val lines = text.textBlocks.flatMap { it.lines }.mapNotNull { l -> l.boundingBox?.let { it to l.text } }
-    if (lines.isEmpty()) return emptyList()
-    val h = lines.map { it.first.height() }.sorted()[lines.size / 2].coerceAtLeast(8)
-    val rows = mutableListOf<MutableList<Pair<android.graphics.Rect, String>>>()
-    for (l in lines.sortedBy { it.first.centerY() }) {
-        val row = rows.lastOrNull()
-        if (row != null && kotlin.math.abs(row.first().first.centerY() - l.first.centerY()) < h * 0.6) row += l else rows += mutableListOf(l)
+    // Description and price are often separate blocks: regroup ML Kit's lines into printed rows. Rows run along
+    // the text's own slant (a photo taken sideways or at an angle), so positions are measured along that slant.
+    val lines = text.textBlocks.flatMap { it.lines }.mapNotNull { l ->
+        val c = l.cornerPoints?.takeIf { it.size == 4 } ?: return@mapNotNull null
+        Triple(l, c, l.angle)
     }
-    return rows.map { r -> r.sortedBy { it.first.left }.joinToString("  ") { it.second } }
-}
+    if (lines.isEmpty()) return emptyList()
+    val angle = lines.map { it.third }.sorted()[lines.size / 2]
+    val rad = Math.toRadians(angle.toDouble())
+    val cos = kotlin.math.cos(rad)
+    val sin = kotlin.math.sin(rad)
+    class Placed(val text: String, val cx: Double, val cy: Double, val x: Double, val y: Double, val h: Double, val sin: Double, val cos: Double)
+    val placed = lines.map { (l, c, a) ->
+        val cx = c.sumOf { it.x }.toDouble() / 4
+        val cy = c.sumOf { it.y }.toDouble() / 4
+        // Corner 0 is the line's top-left and 3 its bottom-left, in the text's own direction.
+        val h = kotlin.math.hypot((c[3].x - c[0].x).toDouble(), (c[3].y - c[0].y).toDouble())
+        val r = Math.toRadians(a.toDouble())
+        Placed(l.text, cx, cy, cx * cos + cy * sin, -cx * sin + cy * cos, h, kotlin.math.sin(r), kotlin.math.cos(r))
+    }
+    val h = placed.map { it.h }.sorted()[placed.size / 2].coerceAtLeast(8.0)
+    // A photo in perspective slants differently across the paper, so a price is matched to the row whose first
+    // line, followed along its own slant, passes through it. Lines are taken left to right: names start rows.
+    val rows = mutableListOf<MutableList<Placed>>()
+    for (l in placed.sortedBy { it.x }) {
+        val best = rows.minByOrNull { r -> val a = r.first(); kotlin.math.abs(-(l.cx - a.cx) * a.sin + (l.cy - a.cy) * a.cos) }
+        val off = best?.first()?.let { a -> kotlin.math.abs(-(l.cx - a.cx) * a.sin + (l.cy - a.cy) * a.cos) }
+        if (best != null && off!! < h * 0.5 && best.none { kotlin.math.abs(it.x - l.x) < h }) best += l else rows += mutableListOf(l)
+    }
+    return rows.sortedBy { it.first().y }.map { r -> r.sortedBy { it.x }.joinToString("  ") { it.text } }}
 
 /**
  * The printed rows of an invoice PDF (Pingo Doce, Intermarché, Continente…): its text when the PDF carries
