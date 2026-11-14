@@ -650,16 +650,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Shares all saved receipts as one ZIP (to the Claude app, Drive, e-mail…). */
-    fun exportReceipts() {
+    fun exportReceipts(done: () -> Unit = {}) {
         val ctx = getApplication<Application>()
         if (pt.felipe.compras.data.ReceiptArchive.count(ctx) == 0) { say("Ainda não há talões guardados"); return }
         viewModelScope.launch {
-            runCatching { pt.felipe.compras.data.ReceiptArchive.exportZip(ctx) }.onSuccess { zip ->
-                val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", zip)
-                val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("application/zip")
-                    .putExtra(android.content.Intent.EXTRA_STREAM, uri).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                ctx.startActivity(android.content.Intent.createChooser(send, "Exportar talões").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-            }.onFailure { say("Não foi possível exportar os talões") }
+            try { exportZipAndShare(ctx) } finally { done() }
+        }
+    }
+
+    private suspend fun exportZipAndShare(ctx: Application) {
+        runCatching { pt.felipe.compras.data.ReceiptArchive.exportZip(ctx) }.onSuccess { zip ->
+            val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", zip)
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("application/zip")
+                .putExtra(android.content.Intent.EXTRA_STREAM, uri).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            ctx.startActivity(android.content.Intent.createChooser(send, "Exportar talões").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure { say("Não foi possível exportar os talões") }
+    }
+
+    /** Deletes the receipts already exported; [done] runs afterwards (on the main thread) so the screen can recount. */
+    fun deleteExportedReceipts(done: () -> Unit) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            runCatching { pt.felipe.compras.data.ReceiptArchive.deleteExported(ctx) }
+                .onSuccess { n -> say(if (n == 1) "1 talão apagado" else "$n talões apagados") }
+                .onFailure { say("Não foi possível apagar os talões") }
+            done()
         }
     }
 
