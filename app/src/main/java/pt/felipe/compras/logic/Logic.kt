@@ -226,12 +226,11 @@ fun shelves(items: List<Item>): Shelf {
 }
 
 /** One line of the "compras terminadas" summary. */
-data class Restock(val item: Item, val bought: Int, val before: Int?, val after: Int)
+data class Restock(val item: Item, val bought: Int, val before: Int?, val after: Int?)
 
-/** Everything bought goes into Casa; [Restock.before] null = the item wasn't counted at home until now. */
 fun restock(cart: List<Item>): List<Restock> = cart.map {
     val n = cartCount(it)
-    Restock(it, n, it.stock, (it.stock ?: 0) + n)
+    Restock(it, n, it.stock, it.stock?.plus(n))
 }
 
 /* ---------------- new items ---------------- */

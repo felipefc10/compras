@@ -299,8 +299,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 put("autoAdded", false); put("snoozed", false)
                 // With no market chosen the price paid isn't known (the cheapest elsewhere is not it): the receipt fills it in.
                 put("bought", pt.felipe.compras.logic.afterCart(r.item, r.bought, market.orEmpty(), market?.let { pt.felipe.compras.logic.priceAt(r.item, it)?.price }, now).toMaps())
-                // Everything bought goes into Casa; an item not counted at home starts counting now.
-                put("stock", FieldValue.increment(r.bought.toLong()))
+                if (r.item.stock != null) put("stock", FieldValue.increment(r.bought.toLong()))
             }
         })
         _finished.value = lines
@@ -319,7 +318,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 put("onList", true); put("inCart", true); put("cartQty", r.bought); put("autoAdded", r.item.autoAdded)
                 // As if it was never bought, so a receipt or put-away later counts these packs.
                 put("lastBought", r.item.lastBought); put("lastBoughtQty", r.item.lastBoughtQty); put("lastBoughtBy", r.item.lastBoughtBy); put("bought", r.item.bought.toMaps())
-                put("stock", if (r.item.stock == null) null else FieldValue.increment(-r.bought.toLong()))
+                if (r.item.stock != null) put("stock", FieldValue.increment(-r.bought.toLong()))
             }
         })
         _finished.value = null
@@ -748,8 +747,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 "lastBought" to now, "lastBoughtBy" to key, "bought" to bought.toMaps(),
                 "lastBoughtQty" to pt.felipe.compras.logic.alreadyCounted(item.copy(bought = bought), now),
             )
-            // A receipt is proof it is at home: an item not counted there starts counting now.
-            if (add != 0 || item.stock == null) f["stock"] = FieldValue.increment(add.toLong())
+            // Only items counted at home (some things, like a spray of olive oil, aren't worth counting).
+            if (item.stock != null && add != 0) f["stock"] = FieldValue.increment(add.toLong())
             if (item.onList) { f["onList"] = false; f["inCart"] = false; f["cartQty"] = 0; f["autoAdded"] = false }
             // A pack price only when the lines agree on one: a bag sold by weight, or two products on one item, is not.
             val packPrice = rs.takeIf { l -> l.none { it.weighed } && l.map { Math.round(it.unitPrice * 100) }.distinct().size == 1 }?.let { paid }
