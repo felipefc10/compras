@@ -13,6 +13,10 @@ private fun List<Purchase>.recent(now: Long) = filter { now - it.at < DAY }
 /** Counted by "Terminar compras" or put-away, and not yet confirmed by its receipt. */
 private fun Purchase.open() = by == "cart" || by == "scan"
 
+/** Items bought in the last day that no receipt has confirmed yet (item id to packs): what a receipt should be matched to first. */
+fun openPurchases(items: List<Item>, now: Long): Map<String, Int> =
+    items.mapNotNull { i -> i.bought.recent(now).filter { it.open() }.sumOf { it.qty }.takeIf { it > 0 }?.let { i.id to it } }.toMap()
+
 /** Packs of this item already counted at home by the purchases of the last day. */
 fun alreadyCounted(item: Item, now: Long): Int {
     val recent = item.bought.recent(now)
@@ -38,16 +42,19 @@ fun afterScan(item: Item, add: Int, now: Long): List<Purchase> {
  * What a receipt with [qty] packs of [item] adds at home, and the item's purchases afterwards.
  * A receipt confirms the "Terminar compras" or put-away it belongs to (same market, closest count): only the
  * difference is added. Any other receipt is another purchase, added in full. The same receipt read twice adds nothing.
+ * [partial] = some lines of the receipt were left out, so fewer packs here may just be a line not given to this item:
+ * then the count at home is never lowered.
  */
-fun receiptAdds(item: Item, qty: Int, key: String, market: String?, price: Double?, now: Long): Pair<Int, List<Purchase>> {
+fun receiptAdds(item: Item, qty: Int, key: String, market: String?, price: Double?, now: Long, partial: Boolean = false): Pair<Int, List<Purchase>> {
     val recent = item.bought.recent(now)
-    if (recent.any { it.by == key }) return 0 to item.bought
+    if (item.bought.any { it.by == key }) return 0 to item.bought
     val mine = Purchase(now, market.orEmpty(), qty, price, key)
     val confirms = item.bought.withIndex()
         .filter { (_, p) -> now - p.at < DAY && p.open() && (market == null || p.market.isEmpty() || p.market == market) }
         .minByOrNull { (_, p) -> abs(p.qty - qty) }
     if (confirms != null) {
-        return (qty - confirms.value.qty) to item.bought.mapIndexed { j, p -> if (j == confirms.index) mine.copy(at = p.at) else p }
+        val diff = qty - confirms.value.qty
+        return (if (partial) diff.coerceAtLeast(0) else diff) to item.bought.mapIndexed { j, p -> if (j == confirms.index) mine.copy(at = p.at) else p }
     }
     val added = (item.bought + mine).takeLast(KEEP)
     if (recent.isEmpty() && now - item.lastBought < DAY) { // bought with an older version of the app

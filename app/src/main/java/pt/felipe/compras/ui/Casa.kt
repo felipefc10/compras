@@ -380,8 +380,7 @@ private fun TrackBar(items: List<Item>, modifier: Modifier, onScan: () -> Unit, 
 fun FinishedSheet(vm: AppViewModel, lines: List<Restock>, market: Market?, onReceipt: () -> Unit) {
     val p = LocalPalette.current
     val total = remember(lines) { cartTotal(lines.map { it.item }, market?.id) }
-    val tracked = lines.filter { it.after != null }
-    val others = lines.size - tracked.size
+    val tracked = lines
     ModalBottomSheet(onDismissRequest = vm::closeFinished, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             Text("COMPRAS TERMINADAS", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = p.ink)
@@ -400,16 +399,12 @@ fun FinishedSheet(vm: AppViewModel, lines: List<Restock>, market: Market?, onRec
                         if (i > 0) HorizontalDivider(color = p.line)
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(r.item.name, color = p.ink, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                            Text("${r.before} → ${r.after}", color = p.ok, fontWeight = FontWeight.Bold, fontFamily = Display, fontSize = 18.sp)
+                            Text(if (r.before == null) "novo · ${r.after}" else "${r.before} → ${r.after}", color = p.ok, fontWeight = FontWeight.Bold, fontFamily = Display, fontSize = 18.sp)
                         }
                     }
                     if (tracked.size > 8) Text("+ ${tracked.size - 8} outros", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(14.dp))
                 }
             }
-            if (others > 0) Text(
-                if (others == 1) "1 item saiu da lista (não é controlado em casa)." else "$others itens saíram da lista (não são controlados em casa).",
-                color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp),
-            )
             androidx.compose.material3.TextButton(onClick = onReceipt, modifier = Modifier.padding(top = 4.dp)) {
                 Text("Ler o talão para confirmar quantidades e preços")
             }

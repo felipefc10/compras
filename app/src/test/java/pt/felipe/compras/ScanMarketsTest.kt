@@ -125,6 +125,8 @@ class ScanMarketsTest {
         adds(milk(cart(6)), 6, "r:1").let { (add, bought) -> assertEquals(0, add); assertEquals(listOf(6 to 0.99), bought.map { it.qty to it.price }) }
         // The receipt says 5: one comes off.
         assertEquals(-1, adds(milk(cart(6)), 5, "r:1").first)
+        // Unless some receipt lines were left out: the missing pack may just be a line not given to this item.
+        assertEquals(0, pt.felipe.compras.logic.receiptAdds(milk(cart(6)), 5, "r:1", "continente", 0.99, now, partial = true).first)
         // A second receipt the same day is a new purchase, added in full; put-away then knows about all 8.
         adds(milk(cart(6)), 6, "r:1").second.let { confirmed ->
             val (add, bought) = adds(milk(*confirmed.toTypedArray()), 2, "r:2")
@@ -142,6 +144,8 @@ class ScanMarketsTest {
         // Packs scanned in "Arrumar compras" on top of a finished cart belong to that purchase.
         val extra = milk(*pt.felipe.compras.logic.afterScan(milk(cart(2)), 1, now).toTypedArray())
         assertEquals(0, adds(extra, 3, "r:1").first)
+        // The same receipt read again days later still adds nothing.
+        adds(milk(cart(6)), 6, "r:1").second.let { b -> assertEquals(0, pt.felipe.compras.logic.receiptAdds(milk(*b.toTypedArray()), 6, "r:1", "continente", 0.99, now + 72 * hour).first) }
         // Yesterday's purchase has nothing to do with today's receipt.
         assertEquals(4, adds(milk(cart(6, at = now - 30 * hour)), 4, "r:1").first)
         // Bought with an older version of the app: only the "last bought" fields are there.

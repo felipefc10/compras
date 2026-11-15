@@ -297,8 +297,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             r.item.id to buildMap {
                 put("onList", false); put("inCart", false); put("lastBought", now); put("cartQty", 0); put("lastBoughtQty", r.bought); put("lastBoughtBy", "cart")
                 put("autoAdded", false); put("snoozed", false)
-                put("bought", pt.felipe.compras.logic.afterCart(r.item, r.bought, market.orEmpty(), pt.felipe.compras.logic.displayPrice(r.item, market)?.price, now).toMaps())
-                if (r.item.stock != null) put("stock", FieldValue.increment(r.bought.toLong()))
+                // With no market chosen the price paid isn't known (the cheapest elsewhere is not it): the receipt fills it in.
+                put("bought", pt.felipe.compras.logic.afterCart(r.item, r.bought, market.orEmpty(), market?.let { pt.felipe.compras.logic.priceAt(r.item, it)?.price }, now).toMaps())
+                // Everything bought goes into Casa; an item not counted at home starts counting now.
+                put("stock", FieldValue.increment(r.bought.toLong()))
             }
         })
         _finished.value = lines
@@ -317,7 +319,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 put("onList", true); put("inCart", true); put("cartQty", r.bought); put("autoAdded", r.item.autoAdded)
                 // As if it was never bought, so a receipt or put-away later counts these packs.
                 put("lastBought", r.item.lastBought); put("lastBoughtQty", r.item.lastBoughtQty); put("lastBoughtBy", r.item.lastBoughtBy); put("bought", r.item.bought.toMaps())
-                if (r.item.stock != null) put("stock", FieldValue.increment(-r.bought.toLong()))
+                put("stock", if (r.item.stock == null) null else FieldValue.increment(-r.bought.toLong()))
             }
         })
         _finished.value = null
@@ -720,41 +722,55 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** One receipt line the user confirmed: which item, how many packs, and the price paid per pack. */
-    data class ReceiptApply(val text: String, val itemId: String, val qty: Int, val unitPrice: Double)
+    /** One receipt line the user confirmed: which item, how many packs, and what the line cost in all. */
+    data class ReceiptApply(val text: String, val itemId: String, val qty: Int, val total: Double, val weighed: Boolean = false) {
+        val unitPrice get() = total / qty.coerceAtLeast(1)
+    }
 
     /**
      * Applies a reviewed receipt: learns each line's name, adds packs at home, takes bought items off the list,
      * and records the prices paid. [key] tells this receipt from others: the receipt of a "Terminar compras"
      * adds only what that didn't count, another receipt is a new purchase and is added in full.
+     * [partial] = some lines were left out, so the counts at home are not lowered.
      */
-    fun applyReceipt(marketId: String?, rows: List<ReceiptApply>, key: String) {
+    fun applyReceipt(marketId: String?, rows: List<ReceiptApply>, key: String, partial: Boolean) {
         val now = System.currentTimeMillis()
         val byItem = rows.groupBy { it.itemId }
+        val learned = rows.associate { nameKey(it.text) to it.itemId }
         val patches = byItem.mapNotNull { (iid, rs) ->
             val item = item(iid) ?: return@mapNotNull null
             val qty = rs.sumOf { it.qty }
-            val (add, bought) = pt.felipe.compras.logic.receiptAdds(item, qty, key, marketId, rs.last().unitPrice, now)
+            // What a pack cost: the lines' totals over their packs (a quantity changed in the review counts too).
+            val paid = Math.round(rs.sumOf { it.total } / qty.coerceAtLeast(1) * 100) / 100.0
+            val (add, bought) = pt.felipe.compras.logic.receiptAdds(item, qty, key, marketId, paid, now, partial)
             val f = mutableMapOf<String, Any?>(
                 "aliases" to (item.aliases + rs.map { nameKey(it.text) }).distinct().takeLast(20),
                 "lastBought" to now, "lastBoughtBy" to key, "bought" to bought.toMaps(),
                 "lastBoughtQty" to pt.felipe.compras.logic.alreadyCounted(item.copy(bought = bought), now),
             )
-            if (item.stock != null && add != 0) f["stock"] = FieldValue.increment(add.toLong())
+            // A receipt is proof it is at home: an item not counted there starts counting now.
+            if (add != 0 || item.stock == null) f["stock"] = FieldValue.increment(add.toLong())
             if (item.onList) { f["onList"] = false; f["inCart"] = false; f["cartQty"] = 0; f["autoAdded"] = false }
-            if (marketId != null) {
-                val h = pt.felipe.compras.logic.withPrice(item.history, marketId, rs.last().unitPrice, now)
+            // A pack price only when the lines agree on one: a bag sold by weight, or two products on one item, is not.
+            val packPrice = rs.takeIf { l -> l.none { it.weighed } && l.map { Math.round(it.unitPrice * 100) }.distinct().size == 1 }?.let { paid }
+            if (marketId != null && packPrice != null) {
+                val h = pt.felipe.compras.logic.withPrice(item.history, marketId, packPrice, now)
                 f["history"] = h.map { mapOf("m" to it.market, "t" to it.at, "p" to it.price) }
                 // Where prices can't be fetched, the receipt is the price.
                 if (marketId !in Stores.ONLINE) {
                     val cur = item.products[marketId] ?: MarketEntry()
-                    f["products"] = (item.products + (marketId to cur.copy(manual = rs.last().unitPrice))).mapValues { it.value.toMap() }
+                    f["products"] = (item.products + (marketId to cur.copy(manual = packPrice))).mapValues { it.value.toMap() }
                     if (marketId !in item.markets) f["markets"] = item.markets + marketId
                 }
             }
             iid to f
         }
-        if (patches.isNotEmpty()) repo.patchMany(id, patches)
+        // A receipt name now given to another item is forgotten by the item that had learned it, so it isn't matched there again.
+        val unlearn = items().filter { it.id !in byItem }.mapNotNull { other ->
+            val keep = other.aliases.filter { learned[it] == null }
+            if (keep.size == other.aliases.size) null else other.id to mapOf<String, Any?>("aliases" to keep)
+        }
+        if (patches.isNotEmpty()) repo.patchMany(id, patches + unlearn)
         say(if (rows.size == 1) "1 linha do talão aplicada" else "${rows.size} linhas do talão aplicadas")
     }
 

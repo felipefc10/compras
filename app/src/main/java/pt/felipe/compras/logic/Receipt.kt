@@ -5,7 +5,8 @@ import pt.felipe.compras.data.nameKey
 import kotlin.math.round
 
 /** One product line on a receipt. [qty] = packs (weighed items count as 1). [price] = line total. */
-data class ReceiptLine(val text: String, val qty: Int, val price: Double, val unitPrice: Double)
+/** [weighed] = sold by weight: [price] is that bag's price, not a pack price to remember. */
+data class ReceiptLine(val text: String, val qty: Int, val price: Double, val unitPrice: Double, val weighed: Boolean = false)
 
 /** [subtotal] = before card/coupon discounts (what Cartão Continente lists as the purchase value). */
 data class Receipt(val store: String?, val total: Double?, val lines: List<ReceiptLine>, val subtotal: Double? = null)
@@ -144,7 +145,8 @@ fun parseReceipt(rows: List<String>): Receipt {
         if (q != null) {
             val unit = q.groupValues[2].lowercase()
             val n = num(q.groupValues[1])
-            val packs = if (unit == "kg" || unit == "g" || n % 1.0 != 0.0) 1 else n.toInt().coerceIn(1, 99)
+            val weighed = unit == "kg" || unit == "g" || n % 1.0 != 0.0
+            val packs = if (weighed) 1 else n.toInt().coerceIn(1, 99)
             val name = row.substring(q.range.last + 1).let { PRICE_END.replace(it, "") }.replace(Regex("""(?i)euro?\s*(/\s*kg)?"""), "").trim()
             // A price at the end only counts as the line total if it comes after "N x unit".
             val endPrice = PRICE_END.find(row)?.takeIf { it.range.first > q.range.last }?.groupValues?.get(1)?.let(::num)
@@ -154,21 +156,21 @@ fun parseReceipt(rows: List<String>): Receipt {
             // receipt's own total decides below.
             val other = computed.takeIf { endPrice != null && kotlin.math.abs(endPrice - computed) > 0.02 }
             if (name.count(Char::isLetter) >= 3) {
-                out += ReceiptLine(name.trim(), packs, lineTotal, r2(lineTotal / packs)); pendingName = null
+                out += ReceiptLine(name.trim(), packs, lineTotal, r2(lineTotal / packs), weighed); pendingName = null
                 other?.let { alt[out.lastIndex] = it }; continue
             }
             val pn = pendingName
             if (pn != null) {
                 pendingName = null
                 unpriced.remove(pn)
-                if (!nameKey(pn).contains("deposito")) { out += ReceiptLine(pn, packs, lineTotal, r2(lineTotal / packs)); other?.let { alt[out.lastIndex] = it } }
+                if (!nameKey(pn).contains("deposito")) { out += ReceiptLine(pn, packs, lineTotal, r2(lineTotal / packs), weighed); other?.let { alt[out.lastIndex] = it } }
                 else deposits += lineTotal
                 continue
             }
             // Quantity row on its own: belongs to the product above (common), or the one below.
             val last = out.lastOrNull()
             if (last != null && pendingQty == null && (last.qty == 1)) {
-                out[out.lastIndex] = last.copy(qty = packs, price = lineTotal, unitPrice = r2(lineTotal / packs))
+                out[out.lastIndex] = last.copy(qty = packs, price = lineTotal, unitPrice = r2(lineTotal / packs), weighed = weighed)
                 other?.let { alt[out.lastIndex] = it }
             }
             else pendingQty = packs to lineTotal
@@ -234,33 +236,60 @@ fun looksLikeReceipt(rows: List<String>, r: Receipt): Boolean {
 /** How a receipt line was matched to an item. */
 enum class Match { LEARNED, GUESS, NONE }
 
-data class Matched(val line: ReceiptLine, val item: Item?, val how: Match)
+/** [tick] = applied unless you untick it; a guess outside the cart you just bought is only suggested. */
+data class Matched(val line: ReceiptLine, val item: Item?, val how: Match, val tick: Boolean = how != Match.NONE)
 
-/** Learned receipt names first (exact), then the item sharing the most words; otherwise unknown. */
-fun matchReceipt(r: Receipt, items: List<Item>): List<Matched> {
+/**
+ * Which item each receipt line is. [open] = items just bought and not yet confirmed by a receipt (item id to packs):
+ * what you ticked or scanned in the shop is surer than a name read off the receipt, so those come first.
+ * Then learned receipt names (exact), then the item sharing the most words; otherwise unknown.
+ */
+fun matchReceipt(r: Receipt, items: List<Item>, open: Map<String, Int> = emptyMap()): List<Matched> {
     // Each item's own words are worked out once, not once per receipt line.
     val known = items.map { item ->
         val own = (item.nameKey.split(" ") + item.products.values.flatMap { e -> e.picks.flatMap { nameKey(it.name).split(" ") } })
             .filter { it.length >= 3 }.toSet()
         Triple(item, own, item.nameKey.split(" ").first())
     }
-    return r.lines.map { line ->
-        val key = nameKey(line.text)
-        items.firstOrNull { key in it.aliases }?.let { return@map Matched(line, it, Match.LEARNED) }
-        // Abbreviations expanded and glued words split ("ITM QJ.RAL.EMME200G" -> queijo ralado emme).
-        val words = coreWords(line.text).filter { it.length >= 3 }.toSet()
-        val best = known.map { (item, own, first) -> item to score(own, first, words) }.filter { it.second > 0 }.maxByOrNull { it.second }
-        if (best != null && best.second >= 1.0) Matched(line, best.first, Match.GUESS) else Matched(line, null, Match.NONE)
+    val keys = r.lines.map { nameKey(it.text) }
+    val words = r.lines.map { line -> coreWords(line.text).filter { it.length >= 3 }.toSet() }
+    val out = arrayOfNulls<Matched>(r.lines.size)
+    val left = open.toMutableMap() // packs of each cart item not yet given to a line
+    fun give(i: Int, item: Item, how: Match) {
+        val n = left[item.id] ?: 0
+        out[i] = Matched(r.lines[i], item, how, tick = n > 0)
+        left[item.id] = n - r.lines[i].qty
+    }
+    // 1. A learned name of something in the cart.
+    for (i in r.lines.indices) items.firstOrNull { it.id in open && keys[i] in it.aliases }?.let { out[i] = Matched(r.lines[i], it, Match.LEARNED); left[it.id] = (left[it.id] ?: 0) - r.lines[i].qty }
+    // 2. The cart item sharing the most words, surest pairs first. Being in the cart stands in for the first-word
+    //    check ("BOL PEQ CER LEIT" is the "Biscoito cereais e leite" you scanned); past its packs it is only suggested.
+    val inCart = known.filter { it.first.id in open }
+    val pairs = r.lines.indices.filter { out[it] == null }.flatMap { i -> inCart.map { (item, own, _) -> Triple(i, item, rawScore(own, words[i])) } }
+        .filter { it.third >= 1.0 }.sortedByDescending { it.third }
+    for ((i, item, _) in pairs) if (out[i] == null && (left[item.id] ?: 0) > 0) give(i, item, Match.GUESS)
+    for ((i, item, _) in pairs) if (out[i] == null) give(i, item, Match.GUESS)
+    // 3. Learned names, then the best guess, among everything; a guess is only ticked when no cart is waiting for its receipt.
+    return r.lines.indices.map { i ->
+        out[i] ?: items.firstOrNull { keys[i] in it.aliases }?.let { Matched(r.lines[i], it, Match.LEARNED) }
+        ?: known.map { (item, own, first) -> item to score(own, first, words[i]) }.filter { it.second > 0 }.maxByOrNull { it.second }
+            ?.takeIf { it.second >= 1.0 }?.let { Matched(r.lines[i], it.first, Match.GUESS, tick = open.isEmpty()) }
+        ?: Matched(r.lines[i], null, Match.NONE)
     }
 }
 
-private fun score(own: Set<String>, first: String, words: Set<String>): Double {
+/** Words of the line found among the item's own (receipts abbreviate: "IOG" ~ "iogurte", "LEIT" ~ "leite"). */
+private fun rawScore(own: Set<String>, words: Set<String>): Double {
     var s = 0.0
     for (w in words) for (o in own) {
         if (w == o) { s += 1.0; break }
-        // Receipts abbreviate: "IOG" ~ "iogurte", "LEIT" ~ "leite".
         if (w.length >= 3 && o.startsWith(w)) { s += 0.75; break }
     }
+    return s
+}
+
+private fun score(own: Set<String>, first: String, words: Set<String>): Double {
+    val s = rawScore(own, words)
     // The item's own first word must be there, or the guess is too loose ("leite" in "chocolate de leite").
     return if (words.any { it == first || (it.length >= 3 && first.startsWith(it)) }) s else s * 0.4
 }

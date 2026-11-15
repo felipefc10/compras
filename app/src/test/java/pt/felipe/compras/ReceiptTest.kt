@@ -162,4 +162,38 @@ class ReceiptTest {
         assertEquals(10.46, r.total!!, 0.001)
         assertEquals(listOf(7.17, 3.29), r.lines.map { it.price })
     }
+
+    @Test fun `what was scanned in the shop beats a name read off the receipt`() {
+        val hour = 3600_000L
+        val now = 100 * hour
+        val cart = pt.felipe.compras.data.Purchase(now - hour, "", 4, null, "cart")
+        val biscoito = Item("b", "Biscoito Cereais e Leite Continente", nameKey("Biscoito Cereais e Leite Continente"), stock = 5, bought = listOf(cart))
+        val cereais = Item("c", "Cereais Recheados Recheados de Leite Pingo Doce", nameKey("Cereais Recheados Recheados de Leite Pingo Doce"))
+        val r = parseReceipt(listOf("MODELO CONTINENTE", "(A) BOL PEQ CER LEIT CNT SAQ 6 50G", "4 X 1,99   7,96", "TOTAL A PAGAR 7,96"))
+        val items = listOf(cereais, biscoito)
+        // Without a cart waiting, the receipt name alone points at the cereais, and that guess is ticked.
+        matchReceipt(r, items).single().let { assertEquals("c", it.item!!.id); assertEquals(true, it.tick) }
+        // With the biscoitos just bought, they are the line.
+        val open = pt.felipe.compras.logic.openPurchases(items, now)
+        assertEquals(mapOf("b" to 4), open)
+        matchReceipt(r, items, open).single().let { assertEquals("b", it.item!!.id); assertEquals(true, it.tick) }
+        // Even when the cereais had wrongly learned that receipt name before.
+        val learnedWrong = listOf(cereais.copy(aliases = listOf(nameKey(r.lines[0].text))), biscoito)
+        matchReceipt(r, learnedWrong, open).single().let { assertEquals("b", it.item!!.id) }
+    }
+
+    @Test fun `a guess outside the cart is suggested, not ticked, and a cart item takes no more lines than its packs`() {
+        val milk = Item("m", "Leite meio gordo", nameKey("Leite meio gordo"))
+        val choc = Item("x", "Chocolate", nameKey("Chocolate"))
+        val r = parseReceipt(listOf("MODELO CONTINENTE", "(C) LEITE MG CNT 1L   0,89", "(C) LEITE MG MIMOSA 1L   0,89", "(A) CHOCOLATE NEGRO CNT   1,29", "TOTAL A PAGAR 3,07"))
+        val m = matchReceipt(r, listOf(milk, choc), mapOf("m" to 1))
+        assertEquals(listOf("m", "m", "x"), m.map { it.item?.id })
+        // One pack of milk was in the cart: the second milk line is only suggested; the chocolate wasn't in the cart.
+        assertEquals(listOf(true, false, false), m.map { it.tick })
+    }
+
+    @Test fun `weighed lines are flagged`() {
+        val r = parseReceipt(listOf("MODELO CONTINENTE", "(C) BANANA IMPORTADA", "1,234 kg X 1,19   1,47", "(C) LEITE MG CNT 1L   0,89", "TOTAL A PAGAR 2,36"))
+        assertEquals(listOf(true, false), r.lines.map { it.weighed })
+    }
 }

@@ -70,10 +70,11 @@ class StockTest {
         assertEquals(6.5, cartTotal(cart, "mercadona").sum, 0.0001)
     }
 
-    @Test fun `finishing shopping adds the bought packs to tracked items only`() {
+    @Test fun `finishing shopping puts everything bought into casa`() {
         val r = restock(listOf(item("Leite", stock = 1, min = 3), item("Carne")))
         assertEquals(1, r[0].before); assertEquals(4, r[0].after); assertEquals(3, r[0].bought)
-        assertEquals(null, r[1].after)
+        // Not counted at home until now: it starts counting with what was bought.
+        assertEquals(null, r[1].before); assertEquals(r[1].bought, r[1].after)
     }
 
     @Test fun `casa groups low items first, then by category`() {

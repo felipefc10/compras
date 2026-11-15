@@ -232,7 +232,7 @@ fun rememberReceiptInput(onText: (List<String>, Uri) -> Unit, onPdf: (List<Strin
 }
 
 /** One receipt line under review. */
-private class Row(val text: String, itemId: String?, qty: Int, val unitPrice: Double, val price: Double, include: Boolean, val how: Match) {
+private class Row(val text: String, itemId: String?, qty: Int, val price: Double, val weighed: Boolean, include: Boolean, val how: Match) {
     var itemId by mutableStateOf(itemId)
     var qty by mutableStateOf(qty)
     var include by mutableStateOf(include)
@@ -247,7 +247,8 @@ private class Row(val text: String, itemId: String?, qty: Int, val unitPrice: Do
 fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, markets: List<Market>, onClose: (applied: List<AppViewModel.ReceiptApply>) -> Unit) {
     val p = LocalPalette.current
     val rows = remember(receipt) {
-        matchReceipt(receipt, items).map { m -> Row(m.line.text, m.item?.id, m.line.qty, m.line.unitPrice, m.line.price, m.how != Match.NONE, m.how) }.toMutableStateList()
+        val open = pt.felipe.compras.logic.openPurchases(items, System.currentTimeMillis())
+        matchReceipt(receipt, items, open).map { m -> Row(m.line.text, m.item?.id, m.line.qty, m.line.price, m.line.weighed, m.tick, m.how) }.toMutableStateList()
     }
     var market by remember { mutableStateOf(markets.firstOrNull { it.id == receipt.store }) }
     var choosing by remember { mutableStateOf<Int?>(null) }
@@ -307,12 +308,18 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
                 }
             }
             val ready = rows.filter { it.include && it.itemId != null }
+            val shop = market
             PrimaryButton(
-                if (ready.isEmpty()) "Nada para aplicar" else "Aplicar ${ready.size} ${if (ready.size == 1) "linha" else "linhas"}",
-                enabled = ready.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(16.dp),
+                when {
+                    ready.isEmpty() -> "Nada para aplicar"
+                    shop == null -> "Escolhe a loja"
+                    else -> "Aplicar ${ready.size} ${if (ready.size == 1) "linha" else "linhas"}"
+                },
+                enabled = ready.isNotEmpty() && shop != null, modifier = Modifier.fillMaxWidth().padding(16.dp),
             ) {
-                val applied = ready.map { AppViewModel.ReceiptApply(it.text, it.itemId!!, it.qty, it.unitPrice) }
-                vm.applyReceipt(market?.id, applied, pt.felipe.compras.logic.receiptKey(receipt))
+                // The price per pack changes with the packs: the line total doesn't.
+                val applied = ready.map { AppViewModel.ReceiptApply(it.text, it.itemId!!, it.qty, it.price, it.weighed) }
+                vm.applyReceipt(shop?.id, applied, pt.felipe.compras.logic.receiptKey(receipt), partial = ready.size < rows.size)
                 onClose(applied)
             }
         }
