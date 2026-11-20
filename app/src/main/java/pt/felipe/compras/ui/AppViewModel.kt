@@ -37,6 +37,7 @@ import pt.felipe.compras.logic.restock
 import pt.felipe.compras.logic.needsRefresh
 import pt.felipe.compras.logic.packQty
 import pt.felipe.compras.logic.productAt
+import pt.felipe.compras.logic.productByNames
 import pt.felipe.compras.logic.refreshEntry
 import pt.felipe.compras.stores.StoreApi
 import pt.felipe.compras.stores.Stores
@@ -492,13 +493,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The scanned product at every online market of the list, with today's price (markets that don't sell it are left out). */
     suspend fun findAtStores(ean: String, known: Product?, except: String? = null): List<Pair<Market, Product>> {
         val (byCode, byName) = _snap.value?.meta?.markets.orEmpty().filter { it.id in Stores.ONLINE && it.id != except }.partition { it.id in Stores.BARCODE }
-        suspend fun look(markets: List<Market>, like: Product?) = kotlinx.coroutines.coroutineScope {
-            markets.map { m -> async { m to runCatching { productAt(stores, m.id, ean, like) }.getOrNull() } }
+        suspend fun look(markets: List<Market>, names: List<Product?>) = kotlinx.coroutines.coroutineScope {
+            val all = items()
+            markets.map { m -> async { m to runCatching { productByNames(stores, m.id, ean, names, all) }.getOrNull() } }
                 .awaitAll().mapNotNull { (m, p) -> p?.let { m to it.copy(qty = packQty(it)) } }
         }
-        // Stores that know barcodes first: what they call the product is the best name to look for in the others.
-        val exact = look(byCode, known)
-        return exact + look(byName, exact.firstOrNull()?.second ?: known)
+        // Stores that know barcodes first: what they call the product are the names to look for in the others.
+        val exact = look(byCode, listOf(known))
+        return exact + look(byName, exact.map { it.second } + known)
     }
 
     /** "Ver preços": what a scanned code is, the item it belongs to (if any) and its price at each store. */

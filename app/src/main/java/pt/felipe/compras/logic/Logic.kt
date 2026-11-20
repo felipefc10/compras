@@ -358,7 +358,12 @@ fun suggestStock(item: Item, now: Long): Int? {
  * The product with barcode [ean] as [store] sells it: found by barcode where the store's search takes one,
  * otherwise the same brand and thing as [known] (what another store or Open Food Facts said the barcode is).
  */
-suspend fun productAt(api: StoreApi, store: String, ean: String, known: Product?): Product? {
+suspend fun productAt(api: StoreApi, store: String, ean: String, known: Product?, saved: Product? = null): Product? {
+    // Already linked to this barcode on the list: that product, with today's price (no name guessing).
+    if (saved != null && store !in BARCODE_SEARCH) {
+        val fresh = refreshEntry(MarketEntry(mode = Mode.PICK, picks = listOf(saved)), store, api).picks.first()
+        return fresh.copy(ean = ean)
+    }
     if (store in BARCODE_SEARCH) {
         // Short barcodes (EAN-8) are kept with or without leading zeros, depending on the store.
         val codes = listOf(ean, ean.padStart(13, '0'), ean.trimStart('0')).distinct()
@@ -370,6 +375,37 @@ suspend fun productAt(api: StoreApi, store: String, ean: String, known: Product?
     known ?: return null
     val query = (coreWords(known.name, known.brand).take(3) + known.brand).joinToString(" ")
     return sameProduct(known, api.search(store, query))?.copy(ean = ean)
+}
+
+/**
+ * The product with barcode [ean] at [store], given what other stores call it ([names]): the one already linked on
+ * the list, else the first name that finds it. Stores name things differently ("Tapioca Hidratada sem Glúten" at
+ * one, "Tapioca Hidratada Branca" at another), so each name gets its turn.
+ */
+suspend fun productByNames(api: StoreApi, store: String, ean: String, names: List<Product?>, items: List<Item>): Product? {
+    val likes = names.filterNotNull().distinctBy { nameKey(it.name + " " + it.brand) }
+    likes.firstNotNullOfOrNull { savedAt(items, store, ean, it) }?.let { return productAt(api, store, ean, likes.first(), it) }
+    if (likes.isEmpty() || store in BARCODE_SEARCH) return productAt(api, store, ean, likes.firstOrNull())
+    return likes.firstNotNullOfOrNull { productAt(api, store, ean, it) }
+}
+
+/**
+ * The product already on the list at [store] for barcode [ean]: one saved with that barcode, else the one product
+ * of the same brand and size chosen there for the item that has the barcode (picked by hand from the store's
+ * search, which doesn't show barcodes). Stores without barcode search have no other way to know it for sure.
+ */
+fun savedAt(items: List<Item>, store: String, ean: String, known: Product?): Product? {
+    val code = ean.trimStart('0')
+    if (code.isBlank()) return null
+    items.forEach { i -> i.products[store]?.picks?.firstOrNull { it.ean.isNotBlank() && it.ean.trimStart('0') == code }?.let { return it } }
+    known ?: return null
+    val item = findByEan(items, ean, null)?.first ?: return null
+    val size = packSize(known.size) ?: packSize(known.name)
+    val same = item.products[store]?.picks.orEmpty().filter { p ->
+        val ps = packSize(p.size) ?: packSize(p.name)
+        nameKey(p.brand) == nameKey(known.brand) && nameKey(known.brand).isNotEmpty() && (size == null || ps == null || ps == size)
+    }
+    return same.singleOrNull()
 }
 
 /** Items whose name, learned receipt names or chosen products (name or brand) have every word of [query]. */

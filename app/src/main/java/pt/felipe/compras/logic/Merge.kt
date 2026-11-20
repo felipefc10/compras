@@ -174,6 +174,28 @@ fun sameProduct(known: Product, results: List<Product>): Product? {
         val sized = size != null && rs != null
         if (sized && (size!!.second != rs!!.second || abs(size.first - rs.first) > size.first * 0.02)) return@mapNotNull null
         // One describing word of difference ("com aveia") is another product, even at the same size.
-        if (overlap < 0.8) null else r to overlap
+        if (overlap >= 0.8 || (sized && shorterName(known.name, words, other))) r to overlap else null
     }.maxByOrNull { it.second }?.first
+}
+
+/** Words whose absence makes another product: the variety, the diet version or the flavour. */
+private val VARIANT = setOf(
+    "light", "zero", "magro", "magra", "meio", "gordo", "gorda", "integral", "lactose", "acucar", "sal", "descafeinado",
+    "diet", "proteina", "proteico", "vegan", "vegetal", "mini", "maxi", "extra", "duplo", "picante", "fumado", "kids", "bebe",
+    "morango", "chocolate", "baunilha", "limao", "laranja", "ananas", "banana", "frutos", "coco", "mel", "canela", "caramelo",
+    "cafe", "menta", "framboesa", "pessego", "maca", "manga", "frango", "atum", "tomate", "alho", "cebola", "queijo", "fiambre",
+)
+
+/**
+ * The other store's name is the same name with one plain word left out: "Tapioca Hidratada" for "Tapioca
+ * Hidratada Branca" (same brand and size, checked by the caller). Not when the word is a variety or flavour, or
+ * comes after "com"/"sem": "Esparguete Integral" is not "Esparguete Integral com Aveia".
+ */
+private fun shorterName(name: String, words: Set<String>, other: Set<String>): Boolean {
+    if (other.size < 2 || !words.containsAll(other)) return false
+    val missing = (words - other).singleOrNull() ?: return false
+    if (missing in VARIANT) return false
+    val tokens = nameKey(name.replace(GLUE, " ")).split(" ").map { ABBREV[it] ?: it }
+    val at = tokens.indexOf(missing)
+    return at <= 0 || tokens[at - 1] !in setOf("com", "sem", "c", "s")
 }
