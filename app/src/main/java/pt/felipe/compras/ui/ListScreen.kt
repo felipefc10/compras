@@ -118,6 +118,8 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     var pricePrompt by rememberSaveable { mutableStateOf<String?>(null) }
     var scanning by rememberSaveable { mutableStateOf(false) }
     var scanned by remember { mutableStateOf<AppViewModel.ScanResult.Unknown?>(null) }
+    // A scan with no store chosen ("Todos") shows the product's price at every store.
+    var priceScan by rememberSaveable { mutableStateOf<String?>(null) }
     val tab by vm.tab.collectAsState()
     var newItem by rememberSaveable { mutableStateOf<String?>(null) }
     var newStock by rememberSaveable { mutableStateOf(false) }
@@ -223,11 +225,13 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     if (settings) SettingsSheet(vm, snap, onClose = { settings = false })
     pricePrompt?.let { id ->
         val item = snap.items.firstOrNull { it.id == id }
-        if (item == null || market == null) pricePrompt = null
-        else PricePrompt(vm, item, market, onClose = { pricePrompt = null })
+        // A just-created item reaches the list a moment later: wait for it instead of dropping the question.
+        if (market == null) pricePrompt = null
+        else if (item != null) PricePrompt(vm, item, market, onClose = { pricePrompt = null })
     }
     if (scanning) BarcodeScanner(onClose = { scanning = false }, onResult = { ean ->
         scanning = false
+        if (market == null) { priceScan = ean; return@BarcodeScanner }
         vm.say("A procurar o código $ean…")
         scope.launch {
             when (val r = vm.scan(ean)) {
@@ -236,7 +240,8 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
             }
         }
     })
-    scanned?.let { r -> ScanLinkSheet(vm, r.ean, r.product, snap.items, market, onClose = { scanned = null }) }
+    scanned?.let { r -> ScanLinkSheet(vm, r.ean, r.product, snap.items, market, onClose = { scanned = null }, onNeedsPrice = { pricePrompt = it }) }
+    priceScan?.let { ean -> PriceCheckSheet(vm, ean, snap.items, markets, onClose = { priceScan = null }) }
     finished?.let { FinishedSheet(vm, it, market, onReceipt = { vm.closeFinished(); receiptSource = true }) }
     if (receiptSource) ReceiptSourceSheet(
         onPhoto = { receiptSource = false; receiptInput.takePhoto() },

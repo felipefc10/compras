@@ -149,7 +149,7 @@ fun ScanButton(label: String, onClick: () -> Unit) {
 /** A barcode the list doesn't know yet: say which item it is (remembered from then on), or add it as a new item. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScanLinkSheet(vm: AppViewModel, ean: String, found: Product?, items: List<Item>, market: Market?, onClose: () -> Unit) {
+fun ScanLinkSheet(vm: AppViewModel, ean: String, found: Product?, items: List<Item>, market: Market?, onClose: () -> Unit, onNeedsPrice: (String) -> Unit = {}) {
     val pal = LocalPalette.current
     var name by remember { mutableStateOf(found?.name ?: "") }
     var price by remember { mutableStateOf("") }
@@ -187,7 +187,13 @@ fun ScanLinkSheet(vm: AppViewModel, ean: String, found: Product?, items: List<It
             for (it in candidates) {
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
-                        .clickable { vm.linkScan(it.id, product, typedPrice); onClose() }.padding(horizontal = 8.dp),
+                        .clickable {
+                            // No name from the stores: the product takes the item's name, not "Produto 123…".
+                            vm.linkScan(it.id, if (found == null && name.isBlank()) product.copy(name = it.name) else product, typedPrice)
+                            onClose()
+                            // In the store and still no price: ask, as ticking it by hand does.
+                            if (market != null && typedPrice == null && found?.price == null && pt.felipe.compras.logic.priceAt(it, market.id) == null) onNeedsPrice(it.id)
+                        }.padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(it.name, color = pal.ink, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
@@ -202,7 +208,8 @@ fun ScanLinkSheet(vm: AppViewModel, ean: String, found: Product?, items: List<It
                 var newName by remember(found) { mutableStateOf(found?.name ?: "") }
                 OutlinedTextField(newName, { newName = it }, singleLine = true, label = { Text("Nome do item") }, colors = fieldColors(), modifier = Modifier.weight(1f))
                 PrimaryButton("Adicionar", small = true, enabled = (newName.ifBlank { name }).isNotBlank()) {
-                    vm.addScanned(newName.ifBlank { name }, product, typedPrice); onClose()
+                    val id = vm.addScanned(newName.ifBlank { name }, product, typedPrice); onClose()
+                    if (needsPrice && typedPrice == null) onNeedsPrice(id)
                 }
             }
             TextButton(onClick = onClose, modifier = Modifier.padding(top = 8.dp)) { Text("Cancelar") }
