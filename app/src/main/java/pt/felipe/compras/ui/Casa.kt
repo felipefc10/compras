@@ -383,7 +383,7 @@ fun FinishedSheet(vm: AppViewModel, lines: List<Restock>, market: Market?, onRec
     val tracked = lines.filter { it.after != null }
     val others = lines.size - tracked.size
     ModalBottomSheet(onDismissRequest = vm::closeFinished, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             Text("COMPRAS TERMINADAS", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = p.ink)
             Text(
                 listOfNotNull(
@@ -406,10 +406,26 @@ fun FinishedSheet(vm: AppViewModel, lines: List<Restock>, market: Market?, onRec
                     if (tracked.size > 8) Text("+ ${tracked.size - 8} outros", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(14.dp))
                 }
             }
-            if (others > 0) Text(
-                if (others == 1) "1 item saiu da lista (não é controlado em casa)." else "$others itens saíram da lista (não são controlados em casa).",
-                color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp),
-            )
+            if (others > 0) {
+                // Items not counted at home: ask once, here, whether to start counting them (with what was just bought).
+                val untracked = lines.filter { it.after == null }
+                var chosen by remember(lines) { mutableStateOf(emptySet<String>()) }
+                SectionLabel("Controlar em casa?", Modifier.padding(top = 14.dp, bottom = 2.dp))
+                Text(
+                    if (others == 1) "Este item não é contado em casa. Controlar começa com o que compraste." else "Estes itens não são contados em casa. Controlar começa com o que compraste.",
+                    color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 6.dp),
+                )
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, p.line, RoundedCornerShape(12.dp))) {
+                    untracked.forEachIndexed { i, r ->
+                        if (i > 0) HorizontalDivider(color = p.line)
+                        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 14.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(r.item.name, color = p.ink, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                            if (r.item.id in chosen) Text("${r.bought} em casa ✓", color = p.ok, fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 6.dp))
+                            else androidx.compose.material3.TextButton(onClick = { chosen = chosen + r.item.id; vm.trackBought(r) }) { Text("Controlar") }
+                        }
+                    }
+                }
+            }
             androidx.compose.material3.TextButton(onClick = onReceipt, modifier = Modifier.padding(top = 4.dp)) {
                 Text("Ler o talão para confirmar quantidades e preços")
             }
