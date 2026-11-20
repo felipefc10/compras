@@ -75,6 +75,48 @@ class ScanMarketsTest {
         assertNull(productAt(api, "pingodoce", ean, null))
     }
 
+    @Test fun `a shorter name for the same brand and size is the same product, unless the word left out matters`() {
+        val tapioca = Product(id = "au", name = "TAPIOCA DA TERRINHA HIDRATADA BRANCA 500G", brand = "DA TERRINHA")
+        val pd = Product(id = "pd", name = "Tapioca Hidratada", brand = "Da Terrinha", size = "0.5 Kg", price = 2.6)
+        assertEquals("pd", sameProduct(tapioca, listOf(pd))?.id)
+        // Another size, or no size to compare: not sure enough.
+        assertNull(sameProduct(tapioca, listOf(pd.copy(size = "1 Kg"))))
+        assertNull(sameProduct(tapioca.copy(name = "Tapioca Da Terrinha Hidratada Branca"), listOf(pd.copy(size = ""))))
+        // A flavour or a "com ..." left out is another product.
+        val strawberry = Product(id = "y", name = "Iogurte Grego Morango Oikos", brand = "Oikos", size = "4x110g")
+        assertNull(sameProduct(strawberry, listOf(Product(id = "g", name = "Iogurte Grego Oikos", brand = "Oikos", size = "4x110 g"))))
+        val oats = Product(id = "o", name = "Massa Esparguete Integral com Aveia Milaneza", brand = "Milaneza", size = "500 gr")
+        assertNull(sameProduct(oats, listOf(Product(id = "p", name = "Massa Esparguete Integral Milaneza", brand = "Milaneza", size = "0.5 Kg"))))
+        // Only one word left in the shorter name says too little.
+        assertNull(sameProduct(Product(id = "t", name = "Tapioca Hidratada 500g", brand = "Da Terrinha"), listOf(pd.copy(name = "Tapioca"))))
+    }
+
+    @Test fun `a product already linked to the barcode is used without searching by name`() = runTest {
+        val api = Fake(emptyMap())
+        val saved = Product(id = "pd9", name = "Tapioca Hidratada", brand = "Da Terrinha", size = "0.5 Kg", url = "https://www.pingodoce.pt/x.html", ean = "7898994081623")
+        val item = Item(id = "i", name = "Tapioca", nameKey = "tapioca", products = mapOf("pingodoce" to MarketEntry(picks = listOf(saved))))
+        val known = Product(id = "au", name = "Tapioca Hidratada Branca", brand = "Da Terrinha", size = "500 g")
+        val linked = pt.felipe.compras.logic.savedAt(listOf(item), "pingodoce", "7898994081623", known)
+        assertEquals("pd9", productAt(api, "pingodoce", "7898994081623", known, linked)?.id)
+        assertEquals(emptyList<String>(), api.asked)
+        // Chosen by hand (no barcode saved): the item with the barcode, the one product of that brand and size there.
+        val byHand = item.copy(eans = listOf("7898994081623"), products = mapOf("pingodoce" to MarketEntry(picks = listOf(saved.copy(ean = "")))))
+        assertEquals("pd9", pt.felipe.compras.logic.savedAt(listOf(byHand), "pingodoce", "7898994081623", known)?.id)
+        // Another brand chosen there is not it.
+        val other = byHand.copy(products = mapOf("pingodoce" to MarketEntry(picks = listOf(saved.copy(ean = "", brand = "Yoki")))))
+        assertNull(pt.felipe.compras.logic.savedAt(listOf(other), "pingodoce", "7898994081623", known))
+        assertNull(pt.felipe.compras.logic.savedAt(listOf(item), "pingodoce", "5601234567890", known))
+    }
+
+    @Test fun `each store's name for the product gets its turn`() = runTest {
+        val pd = Product(id = "pd", name = "Tapioca Hidratada", brand = "Da Terrinha", size = "0.5 Kg", price = 2.6)
+        val api = Fake(mapOf("pingodoce" to listOf(pd)))
+        val continente = Product(id = "c", name = "Tapioca Hidratada sem Glúten Da Terrinha", brand = "Da Terrinha", size = "emb. 500 gr")
+        val auchan = Product(id = "a", name = "TAPIOCA DA TERRINHA HIDRATADA BRANCA 500G", brand = "DA TERRINHA")
+        assertNull(productAt(api, "pingodoce", "7898994081623", continente))
+        assertEquals("pd", pt.felipe.compras.logic.productByNames(api, "pingodoce", "7898994081623", listOf(continente, auchan, null), emptyList())?.id)
+    }
+
     @Test fun `a barcode search that answers with something else is not kept`() = runTest {
         val api = Fake(mapOf("continente" to listOf(Product(id = "z", name = "Detergente Loiça Fairy", brand = "Fairy", price = 3.0))))
         assertNull(productAt(api, "continente", ean, president))
