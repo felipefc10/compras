@@ -64,9 +64,14 @@ fun PriceCheckSheet(vm: AppViewModel, ean: String, items: List<Item>, markets: L
     // Price per market: today's from the store, else the one saved on the item (stores without online prices).
     val rows = markets.map { m ->
         val live = c?.found?.firstOrNull { it.first.id == m.id }?.second
-        Triple(m, live?.price ?: item?.let { priceAt(it, m.id)?.price }, live?.promo == true)
+        val saved = item?.let { priceAt(it, m.id) }
+        val unit = if (live?.price != null) pt.felipe.compras.logic.perUnit(live) else saved?.let { pt.felipe.compras.logic.perUnit(it) }
+        Row4(m, live?.price ?: saved?.price, live?.promo == true, unit)
     }
-    val cheapest = rows.mapNotNull { it.second }.minOrNull()
+    // Cheapest by €/kg when every store has one (pack sizes differ between stores), else by shelf price.
+    val priced = rows.filter { it.price != null }
+    val best = pt.felipe.compras.logic.cheapest(priced.map { it.price!! to it.unit })?.takeIf { priced.size > 1 }
+    val bestId = best?.let { priced[it.index].m.id }
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
@@ -85,20 +90,28 @@ fun PriceCheckSheet(vm: AppViewModel, ean: String, items: List<Item>, markets: L
             if (c != null) {
                 SectionLabel("Em cada loja", Modifier.padding(top = 16.dp, bottom = 4.dp))
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, p.line, RoundedCornerShape(12.dp))) {
-                    rows.forEachIndexed { i, (m, price, promo) ->
+                    rows.forEachIndexed { i, (m, price, promo, unit) ->
                         if (i > 0) HorizontalDivider(color = p.line)
-                        val best = price != null && price == cheapest && rows.count { it.second != null } > 1
+                        val isBest = m.id == bestId
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = 48.dp).background(if (best) p.ok.copy(alpha = 0.12f) else Color.Transparent).padding(horizontal = 14.dp),
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).background(if (isBest) p.ok.copy(alpha = 0.12f) else Color.Transparent).padding(horizontal = 14.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Box(Modifier.size(10.dp).clip(CircleShape).background(Color(m.color)))
-                            Text(m.name, color = p.ink, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                            Column(Modifier.weight(1f)) {
+                                Text(m.name, color = p.ink, fontWeight = FontWeight.Medium)
+                                if (isBest) BestStamp(if (best!!.perUnitWins) "Mais barato ${pt.felipe.compras.logic.perUnitPhrase(unit)}" else "Mais barato")
+                            }
                             when {
                                 price != null -> {
                                     if (promo) Text("promo", color = p.tag, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                    if (best) Text("mais barato", color = p.ok, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                    Text(eur(price), color = p.ink, fontWeight = FontWeight.ExtraBold, fontFamily = Display, fontSize = 18.sp)
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(eur(price), color = p.ink, fontWeight = FontWeight.ExtraBold, fontFamily = Display, fontSize = 18.sp)
+                                        if (unit != null) Text(
+                                            pt.felipe.compras.logic.perUnitText(unit), fontSize = 12.sp,
+                                            color = if (isBest && best!!.byUnit) p.ok else p.muted, fontWeight = if (isBest && best!!.byUnit) FontWeight.Bold else FontWeight.Normal,
+                                        )
+                                    }
                                 }
                                 m.online -> Text("não encontrado", color = p.muted, fontSize = 14.sp)
                                 else -> Text("sem preço online", color = p.muted, fontSize = 14.sp)
@@ -133,3 +146,5 @@ fun PriceCheckSheet(vm: AppViewModel, ean: String, items: List<Item>, markets: L
         }
     }
 }
+
+private data class Row4(val m: Market, val price: Double?, val promo: Boolean, val unit: pt.felipe.compras.logic.PerUnit?)

@@ -67,7 +67,7 @@ private object TagShape : Shape {
 private fun money(v: Double) = String.format(Locale.forLanguageTag("pt-PT"), "%.2f", v)
 
 @Composable
-fun PriceTag(price: Price, market: Market? = null, small: Boolean = false) {
+fun PriceTag(price: Price, market: Market? = null, small: Boolean = false, perUnitWins: Boolean = false) {
     val p = LocalPalette.current
     val bg = if (price.manual) p.tag.copy(alpha = 0.45f) else p.tag
     val (int, dec) = money(price.price).split(",").let { it[0] to it.getOrElse(1) { "00" } }
@@ -92,8 +92,14 @@ fun PriceTag(price: Price, market: Market? = null, small: Boolean = false) {
             Text(",$dec", style = TextStyle(fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = if (small) 13.sp else 16.sp, color = p.tagInk))
             Text("€", style = TextStyle(fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = p.tagInk), modifier = Modifier.padding(start = 1.dp, top = 2.dp))
         }
-        if (!small && price.unitPrice != null && price.unit != null) {
-            Text("${money(price.unitPrice)} €/${price.unit}", style = TextStyle(fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, color = p.tagInk.copy(alpha = 0.75f)))
+        val unit = if (small) null else pt.felipe.compras.logic.perUnit(price)
+        if (unit != null) {
+            // When the €/kg is what made this store the cheapest, it is printed reversed, like a shelf label's offer.
+            Text(
+                "${money(unit.value)} €/${unit.unit}",
+                style = TextStyle(fontFamily = Display, fontWeight = if (perUnitWins) FontWeight.ExtraBold else FontWeight.SemiBold, fontSize = 11.sp, color = if (perUnitWins) p.tag else p.tagInk.copy(alpha = 0.75f)),
+                modifier = if (perUnitWins) Modifier.padding(top = 1.dp).background(p.tagInk, RoundedCornerShape(3.dp)).padding(horizontal = 4.dp) else Modifier,
+            )
         }
     }
 }
@@ -134,6 +140,17 @@ fun CheckCircle(checked: Boolean) {
     ) {
         if (checked) Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
     }
+}
+
+/** Green stamp on the cheapest store: "MAIS BARATO" or "MAIS BARATO AO KG". */
+@Composable
+fun BestStamp(text: String, modifier: Modifier = Modifier) {
+    val p = LocalPalette.current
+    Text(
+        text.uppercase(),
+        style = TextStyle(fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, letterSpacing = 0.8.sp, color = p.ok),
+        modifier = modifier.padding(top = 3.dp).border(1.dp, p.ok, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+    )
 }
 
 @Composable

@@ -125,7 +125,7 @@ fun BarcodeScanner(
 }
 
 @Composable
-private fun CameraPreview(continuous: Boolean, onCode: (String) -> Unit) {
+fun CameraPreview(continuous: Boolean, onCode: (String) -> Unit) {
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val latest by rememberUpdatedState(onCode)
