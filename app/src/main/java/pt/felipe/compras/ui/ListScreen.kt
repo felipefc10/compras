@@ -38,6 +38,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -117,6 +118,10 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     var settings by rememberSaveable { mutableStateOf(false) }
     var pricePrompt by rememberSaveable { mutableStateOf<String?>(null) }
     var scanning by rememberSaveable { mutableStateOf(false) }
+    // "Modo loja": the camera stays open in the store; with no store chosen it first asks which one.
+    var inStore by rememberSaveable { mutableStateOf(false) }
+    var whichStore by rememberSaveable { mutableStateOf(false) }
+    val onStore: () -> Unit = { if (market == null) whichStore = true else inStore = true }
     var scanned by remember { mutableStateOf<AppViewModel.ScanResult.Unknown?>(null) }
     // A scan with no store chosen ("Todos") shows the product's price at every store.
     var priceScan by rememberSaveable { mutableStateOf<String?>(null) }
@@ -190,12 +195,12 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (view) {
                     AppViewModel.TAB_BOTH -> Row(Modifier.fillMaxSize()) {
-                        ListPane(vm, snap, market, Modifier.weight(1f), tick, onOpen = open, onScan = { scanning = true }, onNew = onNew)
+                        ListPane(vm, snap, market, Modifier.weight(1f), tick, onOpen = open, onScan = { scanning = true }, onNew = onNew, onStore = onStore)
                         Box(Modifier.fillMaxHeight().width(1.dp).background(p.line))
                         CasaPane(vm, snap, Modifier.weight(1f), onOpen = open, onNew = onNew, onScan = { homeScanning = true }, onPutAway = { putAway = true }, onReceipt = { receiptSource = true })
                     }
                     AppViewModel.TAB_CASA -> CasaPane(vm, snap, Modifier.fillMaxSize(), onOpen = open, onNew = onNew, onScan = { homeScanning = true }, onPutAway = { putAway = true }, onReceipt = { receiptSource = true })
-                    else -> ListPane(vm, snap, market, Modifier.fillMaxSize(), tick, onOpen = open, onScan = { scanning = true }, onNew = onNew)
+                    else -> ListPane(vm, snap, market, Modifier.fillMaxSize(), tick, onOpen = open, onScan = { scanning = true }, onNew = onNew, onStore = onStore)
                 }
                 // Keeps scrolled content from showing through the transparent status bar.
                 Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(p.bg).align(Alignment.TopCenter))
@@ -240,6 +245,8 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
             }
         }
     })
+    if (whichStore) WhichStoreSheet(markets, onClose = { whichStore = false }) { m -> whichStore = false; vm.setView(m.id); inStore = true }
+    if (inStore && market != null) MarketMode(vm, snap.items, market, onClose = { inStore = false }, onFinish = { inStore = false; vm.finishShopping() })
     scanned?.let { r -> ScanLinkSheet(vm, r.ean, r.product, snap.items, market, onClose = { scanned = null }, onNeedsPrice = { pricePrompt = it }) }
     priceScan?.let { ean -> PriceCheckSheet(vm, ean, snap.items, markets, onClose = { priceScan = null }) }
     finished?.let { FinishedSheet(vm, it, market, onReceipt = { vm.closeFinished(); receiptSource = true }) }
@@ -296,7 +303,7 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
 @Composable
 private fun ListPane(
     vm: AppViewModel, snap: Snapshot, market: Market?, modifier: Modifier, tick: (Item) -> Unit,
-    onOpen: (String) -> Unit, onScan: () -> Unit, onNew: (String, Boolean) -> Unit,
+    onOpen: (String) -> Unit, onScan: () -> Unit, onNew: (String, Boolean) -> Unit, onStore: () -> Unit,
 ) {
     val p = LocalPalette.current
     val markets = snap.meta.markets
@@ -330,7 +337,7 @@ private fun ListPane(
                 }
                 item(span = full, key = "update") { UpdateBanner(vm) }
                 item(span = full, key = "sign") {
-                    Sign(market?.name ?: "Todos os mercados", signColor, groups.mainCount, total.sum, total.priced, wide, compare, markets)
+                    Sign(market?.name ?: "Todos os mercados", signColor, groups.mainCount, total.sum, total.priced, wide, compare, markets, onStore)
                 }
                 for ((cat, list) in rows.sections) {
                     item(key = "cat-$cat") {
@@ -484,7 +491,7 @@ private fun Chip(label: String, dot: Color?, on: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Sign(name: String, color: Color, count: Int, sum: Double, priced: Int, wide: Boolean, compare: ShopCompare? = null, markets: List<Market> = emptyList()) {
+private fun Sign(name: String, color: Color, count: Int, sum: Double, priced: Int, wide: Boolean, compare: ShopCompare? = null, markets: List<Market> = emptyList(), onStore: (() -> Unit)? = null) {
     val p = LocalPalette.current
     Column(
         Modifier.padding(horizontal = if (wide) 8.dp else 16.dp, vertical = 6.dp).fillMaxWidth()
@@ -521,6 +528,46 @@ private fun Sign(name: String, color: Color, count: Int, sum: Double, priced: In
                 },
                 color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp),
             )
+            if (onStore != null) StoreButton(onStore)
+        }
+    }
+}
+
+/** On the store sign: into "Modo loja", where every product read goes into the cart. */
+@Composable
+private fun StoreButton(onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(12.dp)).background(p.ink)
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, tint = p.tag, modifier = Modifier.size(26.dp))
+        Column(Modifier.weight(1f)) {
+            Text("MODO LOJA", color = p.bg, fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, letterSpacing = 0.8.sp, lineHeight = 22.sp)
+            Text("Lê cada produto que pões no carrinho", color = p.bg.copy(alpha = 0.75f), fontSize = 13.sp)
+        }
+    }
+}
+
+/** "Modo loja" from "Todos": which store you're in decides the prices and what's missing. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun WhichStoreSheet(markets: List<Market>, onClose: () -> Unit, onPick: (Market) -> Unit) {
+    val p = LocalPalette.current
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onClose, containerColor = p.surface) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 20.dp)) {
+            Text("EM QUE LOJA ESTÁS?", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = p.ink)
+            Text("Os preços e o que falta passam a ser os desta loja.", color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 12.dp))
+            for (m in markets) Row(
+                Modifier.padding(bottom = 8.dp).fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, Color(m.color).copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button) { onPick(m) }.padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(Modifier.size(14.dp).background(Color(m.color), RoundedCornerShape(4.dp)))
+                Text(m.name, color = p.ink, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+            }
         }
     }
 }
@@ -563,6 +610,8 @@ private fun Group(
 fun ItemRow(item: Item, markets: List<Market>, view: String?, done: Boolean, onToggle: () -> Unit, onOpen: () -> Unit, onQty: ((Int) -> Unit)? = null) {
     val p = LocalPalette.current
     val price = displayPrice(item, view)
+    // "Todos": the store shown won on €/kg though another store's pack is cheaper on the shelf.
+    val perUnitWins = view == null && price != null && pt.felipe.compras.logic.bestChoice(item)?.let { (m, c) -> c.perUnitWins && m == price.market } == true
     val entry = item.products[view ?: price?.market ?: item.preferred]
     val product = price?.product
     val sub = when {
@@ -599,10 +648,14 @@ fun ItemRow(item: Item, markets: List<Market>, view: String?, done: Boolean, onT
                 modifier = Modifier.padding(top = 3.dp).border(1.dp, p.warn, CircleShape).padding(horizontal = 8.dp, vertical = 1.dp),
             )
             if (view == null) MarketBadges(item, markets)
+            if (perUnitWins) Text(
+                "Mais barato ${pt.felipe.compras.logic.perUnitPhrase(price)} · embalagem diferente", color = p.ok, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 3.dp),
+            )
         }
         if (done && onQty != null) Stepper(cartCount(item), onQty, item.name)
         if (price != null) Box(Modifier.padding(vertical = 8.dp)) {
-            PriceTag(price, if (view == null) markets.firstOrNull { it.id == price.market } else null)
+            PriceTag(price, if (view == null) markets.firstOrNull { it.id == price.market } else null, perUnitWins = perUnitWins)
         }
     }
 }

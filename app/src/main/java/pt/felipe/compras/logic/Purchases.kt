@@ -89,8 +89,23 @@ fun compareShops(list: List<Item>, marketIds: List<String>): ShopCompare? {
     }
     if (chosen.size < 2) return null
     val items = list.filter { it.id in common }
-    val shops = chosen.map { m -> m to round(items.sumOf { priceAt(it, m)!!.price * listQty(it) } * 100) / 100 }.sortedBy { it.second }
+    val shops = chosen.map { m -> m to round(items.sumOf { sameAmountCost(it, m, chosen) * listQty(it) } * 100) / 100 }.sortedBy { it.second }
     return ShopCompare(shops, common.size, list.size)
+}
+
+/**
+ * What the item costs at [m] for the same amount at every shop in [shops]: when all of them have a price per kg
+ * (or L, or unit), the amount is the pack bought where it's cheapest per kg, priced at [m]'s €/kg. A 1 kg pack
+ * against 500 g is then compared as 1 kg against 1 kg. Otherwise each shop's pack price.
+ */
+fun sameAmountCost(item: Item, m: String, shops: List<String>): Double {
+    val here = priceAt(item, m)!!
+    val all = shops.mapNotNull { s -> priceAt(item, s)?.let { it to perUnit(it) } }
+    val c = cheapest(all.map { it.first.price to it.second })
+    if (c == null || !c.byUnit) return here.price
+    val (bestPrice, bestUnit) = all[c.index]
+    val amount = bestPrice.price / bestUnit!!.value
+    return perUnit(here)!!.value * amount
 }
 
 /* ---------------- spending per month ---------------- */

@@ -39,10 +39,72 @@ fun priceAt(item: Item, marketId: String): Price? {
     return e.manual?.let { Price(it, manual = true) }
 }
 
-/** Cheapest market among the item's markets (or among all priced markets if none set). */
+/** A price per kg, L or unit ([unit] is "kg", "L" or "un"), so different pack sizes can be compared. */
+data class PerUnit(val value: Double, val unit: String)
+
+/**
+ * Price per kg/L/un: the store's own €/unit (normalised: €/lt is €/L, €/dz is 12 units), else the pack price
+ * divided by the size in the product's size or name ("500 g", "6x1L"). Null when neither is known (a typed price).
+ */
+fun perUnit(price: Double, unitPrice: Double?, unit: String?, size: String = "", name: String = ""): PerUnit? {
+    if (unitPrice != null && unitPrice > 0 && unit != null) {
+        when (unit.lowercase().trim('.')) {
+            "kg" -> return PerUnit(unitPrice, "kg")
+            "g", "gr" -> return PerUnit(unitPrice * 1000, "kg")
+            "l", "lt", "litro" -> return PerUnit(unitPrice, "L")
+            "ml" -> return PerUnit(unitPrice * 1000, "L")
+            "un", "unid", "uni", "unidade" -> return PerUnit(unitPrice, "un")
+            "dz", "duzia" -> return PerUnit(unitPrice / 12, "un")
+        }
+    }
+    val (n, u) = packSize(size) ?: packSize(name) ?: return null
+    if (n <= 0) return null
+    return when (u) {
+        "g" -> PerUnit(price / (n / 1000), "kg")
+        "ml" -> PerUnit(price / (n / 1000), "L")
+        else -> PerUnit(price / n, "un")
+    }
+}
+
+fun perUnit(p: Price): PerUnit? = perUnit(p.price, p.unitPrice, p.unit, p.product?.size.orEmpty(), p.product?.name.orEmpty())
+fun perUnit(p: Product): PerUnit? = p.price?.let { perUnit(it, p.unitPrice, p.unit, p.size, p.name) }
+
+/** [index] = the cheapest option; [perUnitWins] = it was picked by €/kg (or L, un) and is not the lowest shelf price. */
+data class Cheapest(val index: Int, val byUnit: Boolean, val perUnitWins: Boolean)
+
+/**
+ * The cheapest of several prices for the same thing. When every option has a price per kg (or per L, or per
+ * unit, all the same), that decides: a 1 kg pack at 1,80 € beats 500 g at 1,00 €. Otherwise the shelf price.
+ * Prices per unit within 1% of each other are a tie (stores round them), and the shelf price breaks it.
+ */
+fun cheapest(options: List<Pair<Double, PerUnit?>>): Cheapest? {
+    if (options.isEmpty()) return null
+    val bySticker = options.indices.minBy { options[it].first }
+    val units = options.map { it.second }
+    val comparable = options.size > 1 && units.all { it != null && it.value > 0 } && units.map { it!!.unit }.distinct().size == 1
+    if (!comparable) return Cheapest(bySticker, byUnit = false, perUnitWins = false)
+    val low = units.minOf { it!!.value }
+    val best = options.indices.filter { units[it]!!.value <= low * 1.01 }.minBy { options[it].first }
+    return Cheapest(best, byUnit = true, perUnitWins = best != bySticker && options[best].first > options[bySticker].first)
+}
+
+/** The item's prices per market (its markets, or every priced market if none set). */
+fun pricesByMarket(item: Item): List<Pair<String, Price>> =
+    item.markets.ifEmpty { item.products.keys.toList() }.mapNotNull { m -> priceAt(item, m)?.let { m to it } }
+
+/** Cheapest market among the item's markets, by €/kg when every market has one (see [cheapest]). */
 fun bestMarket(item: Item): Pair<String, Price>? {
-    val ids = item.markets.ifEmpty { item.products.keys.toList() }
-    return ids.mapNotNull { m -> priceAt(item, m)?.let { m to it } }.minByOrNull { it.second.price }
+    val priced = pricesByMarket(item)
+    val c = cheapest(priced.map { it.second.price to perUnit(it.second) }) ?: return null
+    return priced[c.index]
+}
+
+/** How the item's cheapest market was chosen (null when fewer than two markets have a price). */
+fun bestChoice(item: Item): Pair<String, Cheapest>? {
+    val priced = pricesByMarket(item)
+    if (priced.size < 2) return null
+    val c = cheapest(priced.map { it.second.price to perUnit(it.second) }) ?: return null
+    return priced[c.index].first to c
 }
 
 /** Row price: the market's price in a market view; otherwise the preferred market's, else the cheapest. */
@@ -68,7 +130,7 @@ fun matchesFilter(p: Product, filter: String): Boolean {
     return terms.all { (not, w) -> if (not) !hay.contains(w) else hay.contains(w) }
 }
 
-private fun score(p: Product) = p.unitPrice ?: p.price ?: Double.MAX_VALUE
+private fun score(p: Product) = perUnit(p)?.value ?: p.price ?: Double.MAX_VALUE
 
 /** Cheapest by €/kg or €/L (falls back to the sticker price) among products matching the filter. */
 fun cheapestOf(results: List<Product>, filter: String): Product? =
@@ -417,3 +479,10 @@ fun findItems(items: List<Item>, query: String): List<Item> {
         words.all { it in text }
     }
 }
+
+/** "1,80 €/kg" */
+fun perUnitText(u: PerUnit): String = eur(u.value) + "/" + u.unit
+
+/** "ao kg", "ao litro" or "à unidade", for "Mais barato ao kg". */
+fun perUnitPhrase(p: Price?): String = perUnitPhrase(p?.let(::perUnit))
+fun perUnitPhrase(u: PerUnit?): String = when (u?.unit) { "L" -> "ao litro"; "un" -> "à unidade"; else -> "ao kg" }

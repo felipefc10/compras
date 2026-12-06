@@ -148,7 +148,8 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, onClose: () -
                     },
                     color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 10.dp),
                 )
-                for (m in markets) MarketRow(vm, item, m, onPick)
+                val best = pt.felipe.compras.logic.bestChoice(item)
+                for (m in markets) MarketRow(vm, item, m, onPick, best?.takeIf { it.first == m.id }?.second)
 
                 SectionLabel("É a mesma coisa que outro item?", Modifier.padding(top = 18.dp, bottom = 2.dp))
                 Text(
@@ -185,7 +186,7 @@ private fun CategoryPicker(value: String, onChange: (String) -> Unit) {
 }
 
 @Composable
-private fun MarketRow(vm: AppViewModel, item: Item, m: Market, onPick: (String) -> Unit) {
+private fun MarketRow(vm: AppViewModel, item: Item, m: Market, onPick: (String) -> Unit, best: pt.felipe.compras.logic.Cheapest? = null) {
     val p = LocalPalette.current
     val c = Color(m.color)
     val on = m.id in item.markets
@@ -210,7 +211,11 @@ private fun MarketRow(vm: AppViewModel, item: Item, m: Market, onPick: (String) 
                     modifier = Modifier.size(24.dp).background(if (on) c else Color.Transparent, RoundedCornerShape(6.dp))
                         .border(2.dp, if (on) c else p.muted, RoundedCornerShape(6.dp)),
                 ) { if (on) Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(16.dp)) }
-                Text(m.name, fontWeight = FontWeight.Medium, color = p.ink)
+                Column {
+                    Text(m.name, fontWeight = FontWeight.Medium, color = p.ink)
+                    // The cheapest market for this item: by €/kg when every market has one, so pack sizes don't fool it.
+                    if (best != null) BestStamp(if (best.perUnitWins) "Mais barato ${pt.felipe.compras.logic.perUnitPhrase(price)}" else "Mais barato")
+                }
             }
             if (on && item.markets.size > 1) {
                 val pref = item.preferred == m.id
@@ -218,7 +223,15 @@ private fun MarketRow(vm: AppViewModel, item: Item, m: Market, onPick: (String) 
                     Icon(if (pref) Icons.Rounded.Star else Icons.Rounded.StarBorder, contentDescription = "Preferir ${m.name}", tint = if (pref) Color(0xFFE3A008) else p.muted)
                 }
             }
-            if (price != null) PriceTag(price, small = true)
+            if (price != null) Column(horizontalAlignment = Alignment.End) {
+                PriceTag(price, small = true)
+                pt.felipe.compras.logic.perUnit(price)?.let { u ->
+                    Text(
+                        pt.felipe.compras.logic.perUnitText(u), fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp),
+                        color = if (best?.byUnit == true) p.ok else p.muted, fontWeight = if (best?.byUnit == true) FontWeight.Bold else FontWeight.Normal,
+                    )
+                }
+            }
         }
         if (on) Column(Modifier.padding(start = 46.dp, end = 12.dp, bottom = 12.dp)) {
             if (e?.mode == Mode.CHEAPEST) {

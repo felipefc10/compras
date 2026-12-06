@@ -1,0 +1,450 @@
+package pt.felipe.compras.ui
+
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.view.HapticFeedbackConstants
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import pt.felipe.compras.data.Item
+import pt.felipe.compras.data.Market
+import pt.felipe.compras.data.Product
+import pt.felipe.compras.logic.PutAway
+import pt.felipe.compras.logic.cartCount
+import pt.felipe.compras.logic.cartTotal
+import pt.felipe.compras.logic.eur
+import pt.felipe.compras.logic.findByEan
+import pt.felipe.compras.logic.groupItems
+import pt.felipe.compras.logic.plannedQty
+import pt.felipe.compras.logic.priceAt
+
+/** A code no item is linked to yet, read in the store: what the store says it is, and how many packs. */
+private class Unlinked(val ean: String) {
+    var product by mutableStateOf<Product?>(null)
+    var looking by mutableStateOf(true)
+    var packs by mutableStateOf(1)
+}
+
+private sealed interface Flash {
+    val at: Long
+    data class Added(val name: String, val packs: Int, val price: Double?, val undo: () -> Unit, override val at: Long = System.nanoTime()) : Flash
+    data class Unknown(val ean: String, override val at: Long = System.nanoTime()) : Flash
+}
+
+/** Top edge of a till receipt torn off the printer: the panel under the camera is the running receipt. */
+private object TornEdge : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val tooth = with(density) { 10.dp.toPx() }
+        val depth = with(density) { 5.dp.toPx() }
+        val n = (size.width / tooth).toInt().coerceAtLeast(1)
+        val w = size.width / n
+        val p = Path().apply {
+            moveTo(0f, depth)
+            for (i in 0 until n) { lineTo(i * w + w / 2, 0f); lineTo((i + 1) * w, depth) }
+            lineTo(size.width, size.height); lineTo(0f, size.height); close()
+        }
+        return Outline.Generic(p)
+    }
+}
+
+/**
+ * "Modo loja": in the store, the camera stays open and every product read goes into the cart, one pack per read,
+ * with a beep. Under it the running receipt: what's in the cart and its total, then what's still missing here
+ * (tick those by hand: fruit, bread, things without a code). Codes nobody knows wait at the top of the receipt
+ * to be named; "Terminar compras" closes the shop as the list does.
+ */
+@Composable
+fun MarketMode(vm: AppViewModel, items: List<Item>, market: Market, onClose: () -> Unit, onFinish: () -> Unit) {
+    val p = LocalPalette.current
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    val tally = remember { PutAway() } // one pack held in front of the camera is one read
+    val unlinked = remember { mutableStateListOf<Unlinked>() }
+    var flash by remember { mutableStateOf<Flash?>(null) }
+    var linking by remember { mutableStateOf<Unlinked?>(null) }
+    var pricing by remember { mutableStateOf<String?>(null) }
+    val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70) }.getOrNull() }
+    DisposableEffect(Unit) {
+        view.keepScreenOn = true // the phone stays awake between aisles
+        onDispose { tone?.release(); view.keepScreenOn = false }
+    }
+    LaunchedEffect(flash?.at) { if (flash != null) { delay(3000); flash = null } }
+    BackHandler(onBack = onClose)
+
+    val groups = remember(items, market.id) { groupItems(items, market.id) }
+    val cart = groups.cart
+    val missing = remember(groups) { groups.sections.flatMap { it.second } + groups.elsewhere }
+    val total = remember(cart, market.id) { cartTotal(cart, market.id) }
+    // The camera rests while a sheet or the price question is open (they may use the camera themselves).
+    val paused = linking != null || pricing != null
+
+    fun onCode(ean: String) {
+        if (paused || !tally.accept(ean, System.currentTimeMillis())) return
+        val hit = findByEan(items, ean, market.id)?.first
+        if (hit != null) {
+            val r = vm.pickedUp(hit)
+            flash = Flash.Added(hit.name, r.packs, priceAt(hit, market.id)?.price, r.undo)
+            tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+            return
+        }
+        tone?.startTone(ToneGenerator.TONE_PROP_NACK, 200)
+        view.performHapticFeedback(HapticFeedbackConstants.REJECT)
+        flash = Flash.Unknown(ean)
+        unlinked.firstOrNull { it.ean == ean }?.let { it.packs++; return }
+        val u = Unlinked(ean).also { unlinked.add(0, it) }
+        scope.launch { u.product = vm.lookupInStore(ean); u.looking = false }
+    }
+
+    Box(Modifier.fillMaxSize().zIndex(10f).background(Color.Black).pointerInput(Unit) { detectTapGestures { } }) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val wide = maxWidth >= 600.dp
+            val cameraHeight = maxHeight * 0.36f
+            val camera: @Composable (Modifier) -> Unit = { m ->
+                CameraArea(market, paused, flash, m, onCode = ::onCode, onClose = onClose, onUndo = { (flash as? Flash.Added)?.undo?.invoke(); flash = null })
+            }
+            val receipt: @Composable (Modifier) -> Unit = { m ->
+                Receipt(
+                    m, market, cart, missing, unlinked, total.sum, total.missing, wide,
+                    onQty = { it, n -> vm.setCartQty(it, n) },
+                    onTick = { if (vm.toggleCart(it)) pricing = it.id },
+                    onPrice = { pricing = it.id },
+                    onLink = { linking = it },
+                    onFinish = { if (unlinked.isNotEmpty()) linking = unlinked.last() else onFinish() },
+                )
+            }
+            // Inner screen of the Fold: camera beside the receipt. Cover screen and phones: camera above it.
+            if (wide) Row(Modifier.fillMaxSize()) {
+                camera(Modifier.weight(1f).fillMaxHeight())
+                receipt(Modifier.weight(1f).fillMaxHeight())
+            } else Column(Modifier.fillMaxSize()) {
+                camera(Modifier.fillMaxWidth().height(cameraHeight))
+                receipt(Modifier.fillMaxWidth().weight(1f))
+            }
+        }
+    }
+
+    // A code linked to an item (or added as a new one) no longer waits on the receipt.
+    LaunchedEffect(items) { unlinked.removeAll { findByEan(items, it.ean, market.id) != null } }
+    linking?.let { u ->
+        ScanLinkSheet(vm, u.ean, u.product, items, market, packs = u.packs, onClose = { linking = null }, onNeedsPrice = { pricing = it })
+    }
+    pricing?.let { id ->
+        val item = items.firstOrNull { it.id == id }
+        if (item != null) PricePrompt(vm, item, market, onClose = { pricing = null })
+    }
+}
+
+@Composable
+private fun CameraArea(
+    market: Market, paused: Boolean, flash: Flash?, modifier: Modifier,
+    onCode: (String) -> Unit, onClose: () -> Unit, onUndo: () -> Unit,
+) {
+    val p = LocalPalette.current
+    var typing by remember { mutableStateOf(false) }
+    if (typing) TypeCodeDialog(onClose = { typing = false }) { typing = false; onCode(it) }
+    Box(modifier.background(Color.Black)) {
+        if (!paused) CameraPreview(continuous = true, onCode = onCode)
+        else Text("Câmara em pausa", color = Color.White.copy(alpha = 0.6f), modifier = Modifier.align(Alignment.Center))
+        if (!paused) Box(
+            Modifier.align(Alignment.Center).fillMaxWidth(0.78f).height(110.dp)
+                .border(3.dp, p.tag, RoundedCornerShape(14.dp)),
+        )
+        // Where you are, in the store's colour, and the way out.
+        Row(Modifier.statusBarsPadding().padding(start = 12.dp, end = 4.dp, top = 6.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(start = 10.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.size(12.dp).background(Color(market.color), RoundedCornerShape(3.dp)))
+                Text(
+                    "MODO LOJA · ${market.name.uppercase()}", color = Color.White,
+                    style = TextStyle(fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, letterSpacing = 0.8.sp),
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            // A worn or curved label the camera won't read: type the number under the bars.
+            IconButton(onClick = { typing = true }, modifier = Modifier.padding(end = 8.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape)) {
+                Icon(Icons.Rounded.Keyboard, contentDescription = "Escrever o número do código", tint = Color.White)
+            }
+            IconButton(onClick = onClose, modifier = Modifier.background(Color.Black.copy(alpha = 0.55f), CircleShape)) {
+                Icon(Icons.Rounded.Close, contentDescription = "Sair do modo loja", tint = Color.White)
+            }
+        }
+        // What the last read did, over the bottom of the picture.
+        AnimatedVisibility(
+            flash != null, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp).padding(bottom = 10.dp),
+        ) {
+            val f = flash ?: return@AnimatedVisibility
+            val ok = f is Flash.Added
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (ok) p.ok else p.warn)
+                    .padding(start = 14.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    when (f) {
+                        is Flash.Added -> buildString {
+                            append(if (f.packs > 1) "${f.packs}× " else "+ ")
+                            append(f.name)
+                            f.price?.let { append(" · ").append(eur(it)) }
+                        }
+                        is Flash.Unknown -> "Código novo · diz o que é no talão"
+                    },
+                    color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(vertical = 12.dp),
+                )
+                if (f is Flash.Added) Text(
+                    "Desfazer", color = Color.White, fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onUndo).padding(horizontal = 14.dp, vertical = 14.dp),
+                ) else Spacer(Modifier.width(14.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Receipt(
+    modifier: Modifier, market: Market, cart: List<Item>, missing: List<Item>, unlinked: List<Unlinked>,
+    total: Double, unpriced: Int, wide: Boolean,
+    onQty: (Item, Int) -> Unit, onTick: (Item) -> Unit, onPrice: (Item) -> Unit, onLink: (Unlinked) -> Unit, onFinish: () -> Unit,
+) {
+    val p = LocalPalette.current
+    Box(modifier.background(Color.Black)) {
+        Column(Modifier.fillMaxSize().background(p.surface, if (wide) androidx.compose.ui.graphics.RectangleShape else TornEdge)) {
+            // Head of the receipt: the store, and the total so far on a shelf-label tag.
+            Row(Modifier.fillMaxWidth().then(if (wide) Modifier.statusBarsPadding() else Modifier).padding(start = 16.dp, end = 12.dp, top = if (wide) 14.dp else 18.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "NO CARRINHO", color = p.muted,
+                        style = TextStyle(fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, letterSpacing = 1.2.sp),
+                    )
+                    val packs = cart.sumOf { cartCount(it) }
+                    Text(
+                        if (cart.isEmpty()) "Lê o código de cada produto que tirares da prateleira."
+                        else "${cart.size} ${if (cart.size == 1) "item" else "itens"} · $packs ${if (packs == 1) "embalagem" else "embalagens"}" + if (unpriced > 0) " · $unpriced sem preço" else "",
+                        color = p.muted, fontSize = 13.sp,
+                    )
+                }
+                Total(total)
+            }
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 12.dp)) {
+                if (unlinked.isNotEmpty()) {
+                    item(key = "unlinked-h") { Label("Por identificar · ${unlinked.size}", p.warn) }
+                    for (u in unlinked) item(key = "u-${u.ean}") { UnlinkedRow(u) { onLink(u) } }
+                }
+                for (it in cart) item(key = "c-${it.id}") {
+                    CartRow(it, market) { n -> onQty(it, n) }
+                    if (priceAt(it, market.id) == null) Text(
+                        "Sem preço aqui · toca para escrever", color = p.act, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(start = 16.dp, bottom = 8.dp).heightIn(min = 32.dp).clickable(role = Role.Button) { onPrice(it) }.padding(vertical = 6.dp),
+                    )
+                    HorizontalDivider(color = p.line, modifier = Modifier.padding(horizontal = 16.dp))
+                }
+                if (missing.isNotEmpty()) {
+                    item(key = "missing-h") { Label("Falta · ${missing.size}", p.muted, top = 18.dp) }
+                    for (it in missing) item(key = "m-${it.id}") {
+                        MissingRow(it, market) { onTick(it) }
+                    }
+                } else if (cart.isNotEmpty()) item(key = "done") {
+                    Text("Tens tudo o que estava na lista para aqui.", color = p.ok, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp))
+                }
+            }
+            // The way out of the shop: names the unknown codes first, then finishes as the list does.
+            Box(Modifier.fillMaxWidth().background(p.surface).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                PrimaryButton(
+                    when {
+                        unlinked.isNotEmpty() -> "Identificar ${unlinked.size} ${if (unlinked.size == 1) "código" else "códigos"}"
+                        else -> "Terminar compras"
+                    },
+                    enabled = cart.isNotEmpty() || unlinked.isNotEmpty(), modifier = Modifier.fillMaxWidth(), onClick = onFinish,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Total(sum: Double) {
+    val p = LocalPalette.current
+    val (int, dec) = String.format(java.util.Locale.forLanguageTag("pt-PT"), "%.2f", sum).split(",").let { it[0] to it.getOrElse(1) { "00" } }
+    Row(
+        Modifier.background(p.tag, RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 2.dp)
+            .semantics { contentDescription = "Total no carrinho: ${eur(sum)}" },
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(int, style = TextStyle(fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 40.sp, lineHeight = 42.sp, color = p.tagInk))
+        Text(",$dec", style = TextStyle(fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, color = p.tagInk), modifier = Modifier.padding(top = 3.dp))
+        Text("€", style = TextStyle(fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = p.tagInk), modifier = Modifier.padding(start = 2.dp, top = 5.dp))
+    }
+}
+
+@Composable
+private fun Label(text: String, color: Color, top: androidx.compose.ui.unit.Dp = 6.dp) {
+    Text(
+        text.uppercase(), color = color,
+        style = TextStyle(fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, letterSpacing = 1.2.sp),
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = top, bottom = 4.dp),
+    )
+}
+
+/** One line of the receipt: packs × name, how many are still missing, the line's price. */
+@Composable
+private fun CartRow(item: Item, market: Market, onQty: (Int) -> Unit) {
+    val p = LocalPalette.current
+    val n = cartCount(item)
+    val planned = plannedQty(item)
+    val price = priceAt(item, market.id)
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(item.name, color = p.ink, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                buildAnnotatedString {
+                    price?.let { append("${eur(it.price)} cada") }
+                    // Planned more than is in the cart: say how many are still on the shelf.
+                    if (n < planned) {
+                        if (price != null) append(" · ")
+                        withStyle(SpanStyle(color = p.warn, fontWeight = FontWeight.Bold)) { append("faltam ${planned - n}") }
+                    }
+                },
+                color = p.muted, fontSize = 13.sp,
+            )
+        }
+        Stepper(n, onQty, item.name)
+        Text(
+            price?.let { eur(it.price * n) } ?: "", textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            style = TextStyle(fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = p.ink),
+            modifier = Modifier.width(78.dp),
+        )
+    }
+}
+
+@Composable
+private fun MissingRow(item: Item, market: Market, onTick: () -> Unit) {
+    val p = LocalPalette.current
+    val price = priceAt(item, market.id)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Checkbox, onClick = onTick)
+            .semantics { contentDescription = "Pôr no carrinho: ${item.name}" }.padding(start = 14.dp, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CheckCircle(false)
+        Text(
+            item.name + plannedQty(item).let { if (it > 1) " × $it" else "" }, color = p.ink, fontSize = 16.sp,
+            modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        if (price != null) Text(eur(price.price), color = p.muted, fontSize = 14.sp)
+    }
+}
+
+@Composable
+private fun UnlinkedRow(u: Unlinked, onLink: () -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .border(1.5.dp, p.warn, RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onLink).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(Icons.Rounded.QrCodeScanner, null, tint = p.warn, modifier = Modifier.size(22.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                (if (u.packs > 1) "${u.packs}× " else "") + (u.product?.name ?: if (u.looking) "A procurar ${u.ean}…" else "Código ${u.ean}"),
+                color = p.ink, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Text("Toca para dizer que item é", color = p.muted, fontSize = 13.sp)
+        }
+        u.product?.price?.let { Text(eur(it), style = TextStyle(fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = p.ink)) }
+    }
+}
+
+@Composable
+private fun TypeCodeDialog(onClose: () -> Unit, onCode: (String) -> Unit) {
+    var code by remember { mutableStateOf("") }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Número do código") },
+        text = {
+            androidx.compose.material3.OutlinedTextField(
+                code, { code = it.filter(Char::isDigit).take(14) }, singleLine = true, placeholder = { Text("5601234567890") },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                colors = fieldColors(),
+            )
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { onCode(code) }, enabled = code.length >= 8) { Text("Pôr no carrinho") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onClose) { Text("Cancelar") } },
+    )
+}

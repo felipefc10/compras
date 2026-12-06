@@ -865,11 +865,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return ScanResult.Unknown(ean, runCatching { stores.byBarcode(market, ean) }.getOrNull())
     }
 
+    /** What "Modo loja" did with one scan, and how to take it back. */
+    data class PickedUp(val item: Item, val packs: Int, val needsPrice: Boolean, val undo: () -> Unit)
+
+    /**
+     * "Modo loja": one scan is one pack picked up. The first scan puts 1 in the cart (not the planned number:
+     * the row then shows how many are still missing), each scan after that one more.
+     */
+    fun pickedUp(scanned: Item): PickedUp {
+        val item = item(scanned.id) ?: scanned
+        val market = _view.value
+        val n = if (item.onList && item.inCart) cartCount(item) + 1 else 1
+        patch(item.id, mapOf("onList" to true, "inCart" to true, "cartAt" to System.currentTimeMillis(), "cartQty" to n))
+        val undo = {
+            patch(item.id, mapOf("onList" to item.onList, "inCart" to item.inCart, "cartAt" to item.cartAt, "cartQty" to item.cartQty))
+            Unit
+        }
+        return PickedUp(item, n, market != null && pt.felipe.compras.logic.priceAt(item, market) == null, undo)
+    }
+
+    /** What the current store says a barcode is (with today's price where the store searches by barcode). */
+    suspend fun lookupInStore(ean: String): Product? = runCatching { stores.byBarcode(_view.value, ean) }.getOrNull()
+
     /** What a store said the scanned code is; null for the stand-in made when no store knew it (named by hand). */
     private fun storeFound(p: Product): Product? = p.takeIf { it.id != it.ean }
 
     /** Links a scanned product to an existing item at the current market and puts the item in the cart. */
-    fun linkScan(itemId: String, product: Product, price: Double?) {
+    fun linkScan(itemId: String, product: Product, price: Double?, packs: Int? = null) {
         val market = _view.value
         val item = item(itemId) ?: return
         if (market != null) {
@@ -881,6 +903,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         val fields = mutableMapOf<String, Any?>("onList" to true, "inCart" to true, "cartAt" to System.currentTimeMillis())
+        if (packs != null) fields["cartQty"] = packs
         // Remembered whatever the view, so the next scan of it is known.
         if (product.ean.isNotBlank()) fields["eans"] = FieldValue.arrayUnion(product.ean)
         patch(itemId, fields)
@@ -890,7 +913,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Creates a new item from a scanned product (already in the cart). Returns its id. */
-    fun addScanned(name: String, product: Product, price: Double?): String {
+    fun addScanned(name: String, product: Product, price: Double?, packs: Int? = null): String {
         val market = _view.value
         val newId = "i-${System.currentTimeMillis().toString(36)}-${(1000..9999).random()}"
         val p = product.copy(price = product.price ?: price, qty = packQty(product))
@@ -899,7 +922,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         repo.save(id, Item(
             id = newId, name = name.trim().replaceFirstChar { it.uppercase() }, nameKey = nameKey(name), products = products,
             eans = listOfNotNull(product.ean.ifBlank { null }),
-            onList = true, inCart = true, cartAt = System.currentTimeMillis(), addedAt = System.currentTimeMillis(),
+            onList = true, inCart = true, cartAt = System.currentTimeMillis(), addedAt = System.currentTimeMillis(), cartQty = packs ?: 0,
         ))
         say("${name.trim()} no carrinho")
         if (product.ean.isNotBlank()) assignMarkets(newId, product.ean, storeFound(product), except = market)
