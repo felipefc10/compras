@@ -10,6 +10,7 @@ import java.io.File
 class ComprasApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        pt.felipe.compras.data.FirebaseSetup.start(this)
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, e ->
             runCatching {

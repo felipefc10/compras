@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- The update library's install step is an AppCompat screen with no theme of its own: it needs an AppCompat
-         theme or it crashes as it opens. See AndroidManifest.xml. -->
-    <style name="Theme.Compras.Install" parent="Theme.AppCompat.Light.NoActionBar">
-        <item name="android:windowIsTranslucent">true</item>
-        <item name="android:windowBackground">@android:color/transparent</item>
-    </style>
-</resources>

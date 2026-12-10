@@ -22,15 +22,15 @@ object Account {
     /** The signed-in Google address, lower-case; null on an anonymous device. */
     val email: String? get() = auth.currentUser?.takeIf { !it.isAnonymous }?.email?.lowercase()
 
-    /** The app's sign-in id, written into the build by Firebase once Google sign-in is switched on for the project. */
-    private fun clientId(ctx: Context): String? =
-        ctx.resources.getIdentifier("default_web_client_id", "string", ctx.packageName).takeIf { it != 0 }?.let(ctx::getString)
+    /** The project's Google sign-in id, from the phone's Firebase settings (absent when the project has it off). */
+    private val clientId: String? get() = FirebaseSetup.config?.webClientId?.takeIf { it.isNotBlank() }
 
-    fun available(ctx: Context): Boolean = clientId(ctx) != null
+    @Suppress("UNUSED_PARAMETER")
+    fun available(ctx: Context): Boolean = clientId != null
 
     /** Shows Google's account chooser and signs this phone in. Returns the address. */
     suspend fun signIn(activity: Activity): String {
-        val id = clientId(activity) ?: error("O início de sessão com Google ainda não está ativo nesta versão.")
+        val id = clientId ?: error("O início de sessão com Google não está ativo nesta base de dados.")
         val request = GetCredentialRequest.Builder().addCredentialOption(GetSignInWithGoogleOption.Builder(id).build()).build()
         val got = CredentialManager.create(activity).getCredential(activity, request).credential
         check(got is CustomCredential && got.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) { "Conta não reconhecida." }

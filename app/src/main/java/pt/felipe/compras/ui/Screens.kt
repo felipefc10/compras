@@ -70,7 +70,7 @@ fun Onboarding(vm: AppViewModel) {
             Text("COMPRAS", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 64.sp, color = p.ink, modifier = Modifier.padding(top = 10.dp))
             Text("Uma lista partilhada entre os vossos telemóveis, com os mercados e preços de cada item.", color = p.muted, fontSize = 18.sp, modifier = Modifier.padding(top = 8.dp, bottom = 24.dp))
 
-            OnboardCard("Primeiro telemóvel", "Cria a lista. Já vem com os itens da nota do Keep.") {
+            OnboardCard("Primeiro telemóvel", "Cria a lista. Já vem com itens comuns para começar.") {
                 PrimaryButton(if (busy == "create") "A criar…" else "Criar lista", enabled = busy == null, modifier = Modifier.fillMaxWidth()) {
                     busy = "create"; error = null
                     scope.launch {
@@ -78,13 +78,16 @@ fun Onboarding(vm: AppViewModel) {
                     }
                 }
             }
-            OnboardCard("Já existe uma lista", "No outro telemóvel, abre Definições para ver o código.") {
+            OnboardCard("Já existe uma lista", "No outro telemóvel, abre Definições para ver o código ou o convite.") {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // An invite (COMPRAS:…) is case-sensitive; a list code is shown in capitals.
+                    val isInvite = pt.felipe.compras.data.Invite.find(code) != null
                     OutlinedTextField(
-                        code, { code = it.uppercase() }, singleLine = true, placeholder = { Text("XXXX-XXXX-XXXX") }, colors = fieldColors(),
+                        code, { code = if (it.contains("COMPRAS:", ignoreCase = true)) it.trim() else it.uppercase() }, singleLine = true,
+                        placeholder = { Text("XXXX-XXXX-XXXX") }, colors = fieldColors(),
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters), modifier = Modifier.weight(1f),
                     )
-                    PrimaryButton(if (busy == "join") "A entrar…" else "Entrar", small = true, enabled = busy == null && ListRepo.parseCode(code).length == 12) {
+                    PrimaryButton(if (busy == "join") "A entrar…" else "Entrar", small = true, enabled = busy == null && (isInvite || ListRepo.parseCode(code).length == 12)) {
                         busy = "join"; error = null
                         scope.launch {
                             vm.joinList(code)
@@ -209,6 +212,8 @@ fun SettingsSheet(vm: AppViewModel, snap: Snapshot, onClose: () -> Unit) {
     val listId by vm.listId.collectAsState()
     var newMarket by remember { mutableStateOf("") }
     var confirmLeave by remember { mutableStateOf(false) }
+    var confirmProject by remember { mutableStateOf(false) }
+    var showInvite by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<Market?>(null) }
     val markets = snap.meta.markets
 
@@ -220,7 +225,7 @@ fun SettingsSheet(vm: AppViewModel, snap: Snapshot, onClose: () -> Unit) {
 
             SectionLabel(if (snap.meta.members.isEmpty()) "Partilhar" else "Código da lista", Modifier.padding(top = 18.dp))
             Text(
-                if (snap.meta.members.isEmpty()) "Noutro telemóvel, abre a app e escreve este código em “Já existe uma lista”."
+                if (snap.meta.members.isEmpty()) "Noutro telemóvel ligado a esta base de dados, escreve este código em “Já existe uma lista”. Um telemóvel novo precisa do convite."
                 else "Com a lista protegida, o código sozinho já não a abre.",
                 color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp),
             )
@@ -239,6 +244,7 @@ fun SettingsSheet(vm: AppViewModel, snap: Snapshot, onClose: () -> Unit) {
                 if (snap.pendingWrites) "A guardar alterações… (sincroniza quando houver rede)" else if (snap.fromCache) "Sem rede: a usar a cópia guardada neste telemóvel." else "Sincronizado.",
                 color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp),
             )
+            PrimaryButton("Convidar outro telemóvel", modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { showInvite = true }
             TextButton(onClick = { confirmLeave = true }) { Text("Usar outra lista neste telemóvel") }
 
             SectionLabel("Mercados", Modifier.padding(top = 14.dp, bottom = 4.dp))
@@ -263,6 +269,11 @@ fun SettingsSheet(vm: AppViewModel, snap: Snapshot, onClose: () -> Unit) {
                 }
             }
             Text("Preços automáticos: Continente, Pingo Doce e Auchan. Nos outros, escreve o preço no item.", color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
+
+            SectionLabel("Base de dados", Modifier.padding(top = 18.dp, bottom = 4.dp))
+            Text("Projeto Firebase: ${pt.felipe.compras.data.FirebaseSetup.config?.projectId ?: "?"}", color = p.ink)
+            Text("As listas ficam neste projeto, com a sua quota gratuita e as suas regras.", color = p.muted, fontSize = 13.sp)
+            TextButton(onClick = { confirmProject = true }) { Text("Ligar a outra base de dados") }
 
             SectionLabel("Aplicação", Modifier.padding(top = 18.dp, bottom = 4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -303,6 +314,14 @@ fun SettingsSheet(vm: AppViewModel, snap: Snapshot, onClose: () -> Unit) {
         }
     }
 
+    if (showInvite) vm.invite()?.let { InviteDialog(it) { showInvite = false } }
+    if (confirmProject) AlertDialog(
+        onDismissRequest = { confirmProject = false },
+        title = { Text("Ligar a outra base de dados?") },
+        text = { Text("A app reinicia e pede um convite. As listas desta base de dados ficam lá, para os outros telemóveis.") },
+        confirmButton = { TextButton(onClick = { confirmProject = false; vm.leaveProject() }) { Text("Ligar a outra") } },
+        dismissButton = { TextButton(onClick = { confirmProject = false }) { Text("Cancelar") } },
+    )
     if (confirmLeave) AlertDialog(
         onDismissRequest = { confirmLeave = false },
         title = { Text("Usar outra lista?") },
