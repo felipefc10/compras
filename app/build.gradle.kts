@@ -3,8 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
-    id("com.google.gms.google-services")
 }
+
+// Compras has no Firebase project of its own: each phone gets one at first start (see SETUP-FIREBASE.md).
+// A build of your own may still carry a project in app/google-services.json; the phone then starts with it.
+if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
 
 val keystoreFile: String? = System.getenv("KEYSTORE_FILE")
 
@@ -67,9 +70,6 @@ dependencies {
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-firestore")
     implementation("com.google.firebase:firebase-auth")
-    // Private updates: "is there a newer build?" for invited Google accounts (the install is done by App Tester)
-    implementation("com.google.firebase:firebase-appdistribution-api:16.0.0-beta21")
-    implementation("com.google.firebase:firebase-appdistribution:16.0.0-beta21")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
     // Google sign-in, so a list can name the accounts allowed to open it
     implementation("androidx.credentials:credentials:1.3.0")
@@ -87,6 +87,7 @@ dependencies {
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
     implementation("com.google.mlkit:text-recognition:16.0.1") // receipt photos, on-device
     implementation("com.google.guava:guava:33.3.1-android")
+    implementation("com.google.zxing:core:3.5.3") // draws the invite's QR code
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 

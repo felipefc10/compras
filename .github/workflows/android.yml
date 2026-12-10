@@ -27,9 +27,12 @@ jobs:
           chmod +x gradlew
           ./gradlew testDebugUnitTest --no-daemon
 
+      # Version codes start above the last builds sent through App Distribution (2.0.32).
+      - name: Version
+        run: echo "VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_ENV"
+
       - name: Build signed APK
         env:
-          VERSION_CODE: ${{ github.run_number }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
           echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/compras.p12"
@@ -37,23 +40,8 @@ jobs:
           ./gradlew assembleRelease --no-daemon
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/Compras.apk"
 
-      # A copy on GitHub only: when its storage is down, the phones still get the build below.
-      - uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: Compras-apk
-          path: ${{ runner.temp }}/Compras.apk
-
-      - name: Publish release
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "v2.0.${{ github.run_number }}" "$RUNNER_TEMP/Compras.apk" \
-            --title "Compras 2.0.${{ github.run_number }}" \
-            --notes "Build ${{ github.run_number }} from ${GITHUB_SHA::7}. Kept as a backup copy; the phones get it through Firebase App Distribution."
-
-      # Private delivery: only the Google accounts in the "casa" tester group can see or install the build.
+      # The bridge build: the last one sent through App Distribution. It moves the family's phones to Firebase
+      # settings kept on the phone and to updates from GitHub, so it is not published.
       - name: Send to the phones (Firebase App Distribution)
         if: env.FIREBASE_TOKEN != ''
         run: |

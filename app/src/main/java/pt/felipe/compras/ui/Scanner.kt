@@ -12,6 +12,7 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -125,7 +126,7 @@ fun BarcodeScanner(
 }
 
 @Composable
-fun CameraPreview(continuous: Boolean, onCode: (String) -> Unit) {
+fun CameraPreview(continuous: Boolean, qr: Boolean = false, onCode: (String) -> Unit) {
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val latest by rememberUpdatedState(onCode)
@@ -136,7 +137,8 @@ fun CameraPreview(continuous: Boolean, onCode: (String) -> Unit) {
     DisposableEffect(owner) {
         val executor = Executors.newSingleThreadExecutor()
         val scanner = BarcodeScanning.getClient(
-            BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8, Barcode.FORMAT_UPC_A, Barcode.FORMAT_UPC_E).build(),
+            if (qr) BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+            else BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8, Barcode.FORMAT_UPC_A, Barcode.FORMAT_UPC_E).build(),
         )
         var reported = false
         val steady = SteadyRead() // only a number read the same way several frames running counts (no blurry misreads)
@@ -160,6 +162,12 @@ fun CameraPreview(continuous: Boolean, onCode: (String) -> Unit) {
                 val h = if (turned) proxy.width else proxy.height
                 scanner.process(InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees))
                     .addOnSuccessListener { codes ->
+                        // A QR code checks itself: the first one read is the answer.
+                        if (qr) {
+                            val v = codes.firstNotNullOfOrNull { it.rawValue } ?: return@addOnSuccessListener
+                            if (!reported && !disposed) { reported = true; ContextCompat.getMainExecutor(ctx).execute { latest(v) } }
+                            return@addOnSuccessListener
+                        }
                         val code = codes.firstNotNullOfOrNull { b ->
                             val v = b.rawValue ?: return@firstNotNullOfOrNull null
                             // A code cut by the frame's edge can decode as a shorter valid one: skip it.
@@ -191,4 +199,28 @@ fun CameraPreview(continuous: Boolean, onCode: (String) -> Unit) {
         }
     }
     AndroidView({ previewView }, Modifier.fillMaxSize())
+}
+
+/** Full-screen camera that returns the text of the first QR code it reads (a Compras invite). */
+@Composable
+fun QrScanner(onResult: (String) -> Unit, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
+    var denied by remember { mutableStateOf(false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> granted = ok; denied = !ok }
+    LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
+    val done by rememberUpdatedState(onResult)
+    BackHandler(onBack = onClose)
+    Box(Modifier.fillMaxSize().zIndex(10f).background(Color.Black).pointerInput(Unit) { detectTapGestures { } }) {
+        if (granted) CameraPreview(continuous = false, qr = true) { done(it) }
+        else Text(
+            if (denied) "Sem acesso à câmara. Permite a câmara nas definições do Android, ou cola o convite." else "A pedir acesso à câmara…",
+            color = Color.White, modifier = Modifier.align(Alignment.Center).padding(32.dp),
+        )
+        if (granted) Box(Modifier.align(Alignment.Center).fillMaxWidth(0.7f).aspectRatio(1f).border(3.dp, Color(0xFFFFD43B), RoundedCornerShape(16.dp)))
+        Row(Modifier.statusBarsPadding().padding(8.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Aponta ao código QR do convite", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
+            IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, contentDescription = "Fechar", tint = Color.White) }
+        }
+    }
 }

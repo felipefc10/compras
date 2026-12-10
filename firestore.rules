@@ -15,12 +15,17 @@ service cloud.firestore {
 
     function allowed(list) { return open(list) || member(list); }
 
-    // Only the owner's Google account starts new lists. Anyone who got hold of the app's Firebase settings
-    // could otherwise sign in anonymously and fill this free project with lists of their own; the family
-    // joins the owner's lists by code or as members, which this does not touch.
+    // Who starts new lists. OWNER_EMAIL is filled in when the rules are deployed (SETUP-FIREBASE.md):
+    // - the owner's Google address: only that account starts lists, so someone who got hold of the project's
+    //   settings can't fill this free project with lists of their own. Needs Google sign-in in the project,
+    //   which Google allows in only one project per signing key: the project the app's key is registered in.
+    // - anyone: every phone with the project's settings starts lists. For every other project; the settings
+    //   live only on the owner's phones and the phones they invite.
+    // The family joins the owner's lists by code or as members, which this does not touch.
     function owner() {
-      return 'email' in request.auth.token && request.auth.token.email_verified == true
-        && request.auth.token.email == 'OWNER_EMAIL';
+      return 'OWNER_EMAIL' == 'anyone'
+        || ('email' in request.auth.token && request.auth.token.email_verified == true
+            && request.auth.token.email == 'OWNER_EMAIL');
     }
 
     match /lists/{listId} {

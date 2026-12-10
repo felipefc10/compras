@@ -78,7 +78,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _listId.value?.let(::open)
     }
 
-    /* ---------- app updates (Firebase App Distribution) ---------- */
+    /* ---------- app updates (GitHub releases) ---------- */
 
     private val _update = MutableStateFlow<Release?>(null)
     /** A newer build than the one installed, when there is one. */
@@ -92,21 +92,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // After the update state above exists (init blocks run in order with the properties).
     init { checkUpdate() }
 
-    /** Looks for a newer build. By itself only once this phone is signed in; [manual] asks to sign in first. */
+    /** Looks for a newer build on GitHub (by itself once per app start; [manual] from Definições). */
     fun checkUpdate(manual: Boolean = false) = viewModelScope.launch {
-        if (!manual && !Updater.signedIn) return@launch
         if (manual) _updateNote.value = "A procurar…"
-        runCatching { if (!Updater.signedIn) Updater.signIn(); Updater.check() }
+        runCatching { Updater.check(pt.felipe.compras.BuildConfig.VERSION_CODE.toLong()) }
             .onSuccess { r ->
                 _update.value = r
                 _updateAlert.value = r != null && (manual || r.code != prefs.getLong("updateSeen", 0))
                 if (manual) _updateNote.value = if (r == null) "Tens a versão mais recente." else null
             }
-            .onFailure { e ->
-                // Say why: "not signed in" and "the service refused" need different fixes.
-                val why = (e as? com.google.firebase.appdistribution.FirebaseAppDistributionException)?.errorCode?.name ?: e.javaClass.simpleName
-                if (manual) _updateNote.value = "Não foi possível procurar ($why). Entra com a conta Google convidada e tenta outra vez."
-            }
+            .onFailure { e -> if (manual) _updateNote.value = "Não foi possível procurar (${e.message ?: e.javaClass.simpleName}). Tenta outra vez com rede." }
     }
 
     fun dismissUpdateAlert() {
@@ -139,8 +134,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** "Atualizar": downloads the new build (carrying on if you leave the app) and hands it to Android's installer. */
     fun openUpdate() {
+        val r = _update.value ?: return
         dismissUpdateAlert()
-        Updater.start(getApplication()) { say(it) }
+        Updater.start(getApplication(), r) { say(it) }
     }
 
     private val _openError = MutableStateFlow<String?>(null)
@@ -225,16 +221,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /* ---------- list setup ---------- */
 
     suspend fun createList(): Result<Unit> = runCatching {
-        val id = repo.create()
+        val id = try { repo.create() } catch (e: com.google.firebase.firestore.FirebaseFirestoreException) {
+            // The rules let only the project owner's Google account start lists (see firestore.rules).
+            if (e.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED)
+                error(if (_account.value == null) "só a conta Google dona desta base de dados cria listas. Entra com Google primeiro." else "a conta ${_account.value} não é a dona desta base de dados.")
+            throw e
+        }
         useList(id)
     }
 
-    suspend fun joinList(code: String): Result<Boolean> = runCatching {
-        val id = ListRepo.parseCode(code)
-        if (!repo.exists(id)) return@runCatching false
+    /**
+     * Joins by list code, or by a whole invite (COMPRAS:…). An invite to another Firebase project moves this
+     * phone there, which restarts the app.
+     */
+    suspend fun joinList(text: String): Result<Boolean> = runCatching {
+        val invite = pt.felipe.compras.data.Invite.find(text)
+        if (invite != null && invite.firebase.projectId != pt.felipe.compras.data.FirebaseSetup.config?.projectId) {
+            pt.felipe.compras.data.FirebaseSetup.switchTo(getApplication(), invite.firebase, invite.list)
+        }
+        val id = ListRepo.parseCode(invite?.list ?: text)
+        if (id.length != 12 || !repo.exists(id)) return@runCatching false
         useList(id)
         true
     }
+
+    /** An invite to this phone's project and list: another phone scans or pastes it and opens the same list. */
+    fun invite(): String? = pt.felipe.compras.data.FirebaseSetup.config?.let { pt.felipe.compras.data.Invite(it, _listId.value).encode() }
+
+    /** Back to the setup screen, to use another Firebase project. Restarts the app; the lists stay in their project. */
+    fun leaveProject() = pt.felipe.compras.data.FirebaseSetup.switchTo(getApplication(), null, null)
 
     private fun useList(id: String) {
         prefs.edit().putString("listId", id).apply()

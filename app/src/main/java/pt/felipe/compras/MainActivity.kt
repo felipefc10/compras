@@ -23,6 +23,11 @@ import pt.felipe.compras.ui.ListScreen
 import pt.felipe.compras.ui.LocalPalette
 import pt.felipe.compras.ui.Onboarding
 import pt.felipe.compras.ui.Locked
+import pt.felipe.compras.ui.SetupScreen
+import pt.felipe.compras.data.FirebaseSetup
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -37,9 +42,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) takeShared(intent)
+        if (savedInstanceState == null && FirebaseSetup.ready) takeShared(intent)
         setContent {
             ComprasTheme {
+                // No Firebase project on this phone yet: only the setup screen, and nothing touches Firebase.
+                var ready by remember { mutableStateOf(FirebaseSetup.ready) }
+                if (!ready) { SetupScreen(onReady = { ready = true }); return@ComprasTheme }
                 val listId by vm.listId.collectAsState()
                 val snap by vm.snap.collectAsState()
                 val locked by vm.locked.collectAsState()
@@ -59,7 +67,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        takeShared(intent)
+        if (FirebaseSetup.ready) takeShared(intent)
     }
 
     /** A receipt shared to the app (PDF or photo): read it now, while the app may still open it. */
