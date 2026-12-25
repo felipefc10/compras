@@ -1,8 +1,6 @@
 package pt.felipe.compras.ui
 
 import androidx.compose.foundation.layout.size
-import android.media.AudioManager
-import android.media.ToneGenerator
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,7 +24,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -147,7 +144,7 @@ private fun LastReadBar(last: LastRead, name: String, n: Int, onMinus: (String) 
 }
 
 /**
- * "Arrumar compras": the camera stays open and every scan is +1 at home, with a beep and a buzz.
+ * "Arrumar compras": the camera stays open and every scan is +1 at home, with a buzz and no sound.
  * Unknown barcodes are collected and linked once, at the end ([onFinish] gets them with their counts).
  */
 @Composable
@@ -161,8 +158,6 @@ fun PutAwayScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, I
     var version by remember { mutableIntStateOf(0) }
     var last by remember { mutableStateOf<LastRead?>(null) }
     var typing by remember { mutableStateOf(false) } // a quantity being typed: nothing else may be read meanwhile
-    val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70) }.getOrNull() }
-    DisposableEffect(Unit) { onDispose { tone?.release() } }
     val byId = items.associateBy { it.id }
 
     fun store(itemId: String) {
@@ -193,12 +188,10 @@ fun PutAwayScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, I
                 val hit = pt.felipe.compras.logic.findByEan(items, ean, null)?.first
                 if (hit != null) {
                     store(hit.id)
-                    tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
                     view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                 } else {
                     tally.unknownScan(ean)
                     last = LastRead(null, "Código novo · dizes o que é no fim")
-                    tone?.startTone(ToneGenerator.TONE_PROP_NACK, 200)
                     view.performHapticFeedback(HapticFeedbackConstants.REJECT)
                     version++
                 }
@@ -229,7 +222,7 @@ fun PutAwayScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, I
 }
 
 /**
- * "Gastei": the camera stays open and every scan is one pack used up (−1 at home), with a beep and a buzz.
+ * "Gastei": the camera stays open and every scan is one pack used up (−1 at home), with a buzz and no sound.
  * The last one stays with its count, to change or take back. Unknown barcodes are linked once, at the end ([onFinish]).
  */
 @Composable
@@ -241,8 +234,6 @@ fun UseUpScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, Int
     var version by remember { mutableIntStateOf(0) }
     var last by remember { mutableStateOf<LastRead?>(null) }
     var typing by remember { mutableStateOf(false) } // a quantity being typed: nothing else may be read meanwhile
-    val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70) }.getOrNull() }
-    DisposableEffect(Unit) { onDispose { tone?.release() } }
     val byId = items.associateBy { it.id }
 
     fun use(itemId: String) {
@@ -270,12 +261,10 @@ fun UseUpScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, Int
                 val hit = pt.felipe.compras.logic.findByEan(items, ean, null)?.first
                 if (hit != null) {
                     use(hit.id)
-                    tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
                     view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                 } else {
                     tally.unknownScan(ean)
                     last = LastRead(null, "Código novo · dizes o que é no fim")
-                    tone?.startTone(ToneGenerator.TONE_PROP_NACK, 200)
                     view.performHapticFeedback(HapticFeedbackConstants.REJECT)
                     version++
                 }

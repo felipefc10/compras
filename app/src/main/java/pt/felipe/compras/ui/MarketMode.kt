@@ -6,8 +6,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.automirrored.rounded.Undo
-import android.media.AudioManager
-import android.media.ToneGenerator
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -128,7 +126,7 @@ private object TornEdge : Shape {
 
 /**
  * "Modo loja": in the store, the camera stays open and every product read goes into the cart, one pack per read,
- * with a beep. Under it the running receipt: what's in the cart and its total, then what's still missing here
+ * with a buzz. Under it the running receipt: what's in the cart and its total, then what's still missing here
  * (tick those by hand: fruit, bread, things without a code). Codes nobody knows wait at the top of the receipt
  * to be named; "Terminar compras" closes the shop as the list does.
  */
@@ -145,10 +143,9 @@ fun MarketMode(vm: AppViewModel, items: List<Item>, market: Market, onClose: () 
     var finding by remember { mutableStateOf(false) }
     var typing by remember { mutableStateOf(false) } // a quantity being typed: nothing else may be read meanwhile
     var leaving by remember { mutableStateOf<(() -> Unit)?>(null) } // asked to go with codes still unnamed
-    val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70) }.getOrNull() }
     DisposableEffect(Unit) {
         view.keepScreenOn = true // the phone stays awake between aisles
-        onDispose { tone?.release(); view.keepScreenOn = false; vm.closePicked() }
+        onDispose { view.keepScreenOn = false; vm.closePicked() }
     }
     // What was just picked up stays, with its quantity, until the next one. Only "Código novo" goes away by itself.
     LaunchedEffect(flash?.at) { if (flash is Flash.Unknown) { delay(6000); flash = null } }
@@ -167,11 +164,9 @@ fun MarketMode(vm: AppViewModel, items: List<Item>, market: Market, onClose: () 
         val hit = findByEan(items, ean, market.id)?.first
         if (hit != null) {
             flash = Flash.Added(hit.id, hit.name, vm.pickedUp(hit))
-            tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
             view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
             return
         }
-        tone?.startTone(ToneGenerator.TONE_PROP_NACK, 200)
         view.performHapticFeedback(HapticFeedbackConstants.REJECT)
         flash = Flash.Unknown(ean)
         unlinked.firstOrNull { it.ean == ean }?.let { it.packs++; return }
