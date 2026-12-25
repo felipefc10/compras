@@ -17,7 +17,8 @@ import pt.felipe.compras.logic.matchReceipt
 import pt.felipe.compras.logic.parseReceipt
 import pt.felipe.compras.logic.receiptRows
 import pt.felipe.compras.logic.secondReadingWins
-import pt.felipe.compras.logic.BY_KILO
+import pt.felipe.compras.logic.loosePriced
+import pt.felipe.compras.logic.packPriced
 import pt.felipe.compras.logic.Price
 import pt.felipe.compras.logic.perUnit
 import pt.felipe.compras.logic.withSize
@@ -108,6 +109,16 @@ class ReceiptRowsTest {
         assertTrue(r.doubts > 0)
     }
 
+    @Test fun `a discount under a product without its price is not taken off another`() {
+        val r = parseReceipt(listOf("PINGO DOCE", "E ATUM  3,00", "E CAFE MOIDO", "Poupança Imediata  (0,90)", "TOTAL A PAGAR  5,09"))
+        assertEquals(listOf(3.00, 2.09), r.lines.map { it.price }); assertTrue(r.doubts > 0)
+    }
+
+    @Test fun `packs that disagree with the printed total raise a doubt`() {
+        fun doubts(n: Int) = parseReceipt(listOf("CONTINENTE", "(C) ARROZ", "$n X 1,29  2,58", "TOTAL A PAGAR  2,58")).doubts
+        assertEquals(0, doubts(2)); assertTrue(doubts(3) > 0)
+    }
+
     @Test fun `packs the camera missed or misread raise a doubt`() {
         fun doubts(vararg rows: String, total: String) = parseReceipt(listOf("MERCADONA", "Descrição  P. Unit  Valor", "1 MASSA FRESCA  4,90 B", "1 OVOS  2,00 B", *rows, "TOTAL  $total")).doubts
         assertEquals(0, doubts("4 Q. FATIADO  1,95  7,80 B", total = "14,70"))
@@ -176,7 +187,9 @@ class ReceiptRowsTest {
         assertEquals("1500 ml", withSize(MarketEntry(manual = 1.80), "1,20 €/L").size); assertEquals("6 un", withSize(MarketEntry(manual = 1.20), "0,20 €/un").size)
         assertEquals("", withSize(typed, "  ").size); assertEquals("", withSize(typed, "grande").size)
         assertEquals("a new price for the same pack", 24.20, perUnit(Price(6.05, size = withSize(typed, "16,20").size))!!.value, 0.001)
-        assertEquals("loose goods", 2.0, perUnit(Price(2.0, size = BY_KILO))!!.value, 0.001)
+        val loose = loosePriced(typed, 3.24, 16.20)
+        assertEquals("a loose bag", 16.20, perUnit(Price(loose.manual!!, size = loose.size))!!.value, 0.001)
+        assertEquals("", packPriced(loose, 1.50).size); assertEquals("300 g", packPriced(withSize(typed, "300 g"), 1.50).size)
         val e = withSize(typed, "300 g"); assertEquals(e, entryFrom(e.toMap()))
         assertEquals("the €/kg of goods sold by weight is kept", 2.00, parseReceipt(mercadona).lines.last().perKg!!, 0.001)
     }

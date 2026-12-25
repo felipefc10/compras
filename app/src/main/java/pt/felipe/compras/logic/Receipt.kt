@@ -221,6 +221,7 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
         }
         if (ended) continue
         if (price != null && (price < 0 || discount)) {
+            if (pendingName != null && pendingName in unpriced) continue // its price is worked out from what was paid
             val last = out.lastOrNull() ?: continue
             if (price > 0 || off != null) taken[out.lastIndex] = (taken[out.lastIndex] ?: 0.0) + abs(price)
             alt.remove(out.lastIndex) // packs x price no longer describes a discounted line
@@ -303,6 +304,7 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
             // Printed total and packs x price disagree: one of them was misread. Keep the printed one; the
             // receipt's own total decides below.
             val other = computed.takeIf { endPrice != null && kotlin.math.abs(endPrice - computed) > 0.02 }
+            if (other != null) doubts++ else if (endPrice != null) agree++
             val perKg = num(q.groupValues[3]).takeIf { weighed && unit != "g" && other == null }
             if (name.count(Char::isLetter) >= 3) {
                 out += ReceiptLine(name.trim(), packs, lineTotal, r2(lineTotal / packs), weighed, perKg); pendingName = null

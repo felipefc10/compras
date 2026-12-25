@@ -70,8 +70,14 @@ fun perUnit(price: Double, unitPrice: Double?, unit: String?, size: String = "",
 
 fun perUnit(p: Price): PerUnit? = perUnit(p.price, p.unitPrice, p.unit, p.product?.size ?: p.size, p.product?.name.orEmpty())
 
-/** [MarketEntry.size] of something sold loose, whose price is the one per kilo. */
-const val BY_KILO = "1 kg (a peso)"
+private const val LOOSE = " (a peso)"
+
+/** A new price for a pack: the weight of the last loose bag says nothing about it. */
+fun packPriced(e: MarketEntry, price: Double?): MarketEntry = e.copy(manual = price, size = if (e.size.endsWith(LOOSE)) "" else e.size)
+
+/** A loose bag that cost [price] at [perKg]: its weight keeps the price per kilo. */
+fun loosePriced(e: MarketEntry, price: Double, perKg: Double): MarketEntry =
+    e.copy(manual = price, size = amount(price / perKg * 1000) + " g" + LOOSE)
 
 /** What a typed price buys: "200 g" is the pack's size, "17,60" the price per kilo on the label, which tells the size. */
 fun withSize(e: MarketEntry, typed: String): MarketEntry {

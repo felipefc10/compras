@@ -28,7 +28,6 @@ import pt.felipe.compras.data.Updater
 import pt.felipe.compras.data.nameKey
 import pt.felipe.compras.data.toMap
 import com.google.firebase.firestore.FieldValue
-import pt.felipe.compras.logic.BY_KILO
 import pt.felipe.compras.logic.Restock
 import pt.felipe.compras.logic.autoListChanges
 import pt.felipe.compras.logic.cartCount
@@ -36,6 +35,8 @@ import pt.felipe.compras.logic.isLow
 import pt.felipe.compras.logic.plannedQty
 import pt.felipe.compras.logic.restock
 import pt.felipe.compras.logic.needsRefresh
+import pt.felipe.compras.logic.loosePriced
+import pt.felipe.compras.logic.packPriced
 import pt.felipe.compras.logic.packQty
 import pt.felipe.compras.logic.productAt
 import pt.felipe.compras.logic.productByNames
@@ -729,7 +730,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setManual(item: Item, marketId: String, value: Double?) {
         val cur = item.products[marketId] ?: MarketEntry()
-        setEntry(item, marketId, cur.copy(manual = value))
+        setEntry(item, marketId, packPriced(cur, value))
     }
 
     /** The pack size or €/kg of a typed price (see [withSize]). */
@@ -755,7 +756,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun savePriceAt(itemId: String, marketId: String, price: Double, product: Product? = null) {
         val item = item(itemId) ?: return
         val cur = item.products[marketId] ?: MarketEntry()
-        val entry = if (product == null) cur.copy(manual = price)
+        val entry = if (product == null) packPriced(cur, price)
         else {
             val p = product.copy(price = product.price ?: price, available = true)
             cur.copy(mode = Mode.PICK, picks = cur.picks.filter { it.id != p.id && (p.ean.isBlank() || it.ean != p.ean) } + p, checkedAt = System.currentTimeMillis())
@@ -849,12 +850,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val h = pt.felipe.compras.logic.withPrice(item.history, marketId, packPrice, now)
                 f["history"] = h.map { mapOf("m" to it.market, "t" to it.at, "p" to it.price) }
             }
-            // Where prices can't be fetched, the receipt is the price: of a pack, or the €/kg of what is sold by weight.
-            val price = packPrice ?: rs.takeIf { l -> l.all { it.weighed } }?.map { it.perKg }?.distinct()?.singleOrNull()
-            if (marketId != null && price != null && marketId !in Stores.ONLINE) {
+            // Where prices can't be fetched, the receipt is the price: of a pack, or of a loose bag with its weight.
+            val kilo = rs.takeIf { l -> l.all { it.weighed } }?.map { it.perKg }?.distinct()?.singleOrNull()
+            if (marketId != null && (packPrice != null || kilo != null) && marketId !in Stores.ONLINE) {
                 val cur = item.products[marketId] ?: MarketEntry()
-                val size = if (packPrice == null) BY_KILO else cur.size.takeIf { it != BY_KILO }.orEmpty()
-                f["products"] = (item.products + (marketId to cur.copy(manual = price, size = size))).mapValues { it.value.toMap() }
+                val entry = if (kilo != null) loosePriced(cur, paid, kilo) else packPriced(cur, packPrice)
+                f["products"] = (item.products + (marketId to entry)).mapValues { it.value.toMap() }
                 if (marketId !in item.markets) f["markets"] = item.markets + marketId
             }
             iid to f
