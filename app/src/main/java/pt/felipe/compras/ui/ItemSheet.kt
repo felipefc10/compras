@@ -281,7 +281,7 @@ private fun ManualSize(stored: String, onSave: (String) -> Unit) {
     var v by remember { mutableStateOf(stored) }
     AutoSave(v, onSave)
     OutlinedTextField(
-        v, { v = it.take(16) }, singleLine = true, placeholder = { Text("200 g ou €/kg") }, colors = fieldColors(), modifier = Modifier.width(150.dp),
+        v, { v = it.take(16) }, singleLine = true, placeholder = { Text("200 g ou €/kg") }, colors = fieldColors(), modifier = Modifier.padding(top = 8.dp).width(150.dp),
         supportingText = if (v.isBlank() || stored.isNotBlank()) null else { { Text("Ex.: 200 g ou 16,20 €/kg") } },
     )
 }
