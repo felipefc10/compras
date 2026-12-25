@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -340,7 +341,7 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
                                 .semantics { contentDescription = "Quantidade ${r.qty}, tocar para mudar" })
                         Column(
                             horizontalAlignment = Alignment.End,
-                            modifier = Modifier.width(78.dp).clip(RoundedCornerShape(6.dp)).clickable { pricing = i }.padding(vertical = 8.dp)
+                            modifier = Modifier.widthIn(min = 78.dp).clip(RoundedCornerShape(6.dp)).clickable { pricing = i }.padding(vertical = 8.dp)
                                 .semantics { contentDescription = "Preço ${eur(r.each)}, tocar para mudar" },
                         ) {
                             Text(eur(r.price), fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = p.ink, maxLines = 1)
