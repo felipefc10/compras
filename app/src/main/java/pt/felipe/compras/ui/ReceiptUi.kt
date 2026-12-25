@@ -74,6 +74,7 @@ import pt.felipe.compras.data.Market
 import pt.felipe.compras.data.nameKey
 import pt.felipe.compras.logic.Match
 import pt.felipe.compras.logic.Receipt
+import pt.felipe.compras.logic.addsUp
 import pt.felipe.compras.logic.eur
 import pt.felipe.compras.logic.matchReceipt
 import pt.felipe.compras.logic.parseReceipt
@@ -91,56 +92,26 @@ suspend fun ocrRows(ctx: Context, uri: Uri): List<String> {
     try {
         val first = ocrRows(InputImage.fromBitmap(bmp, 0))
         val r1 = parseReceipt(first)
-        if (addsUp(r1)) return first
+        if (addsUp(r1) && r1.doubts == 0) return first
         val sharp = kotlinx.coroutines.withContext(Default) { pt.felipe.compras.data.Photos.contrast(bmp) }
         val second = try { ocrRows(InputImage.fromBitmap(sharp, 0)) } finally { sharp.recycle() }
         val r2 = parseReceipt(second)
         return when {
-            addsUp(r2) -> second
+            addsUp(r1) != addsUp(r2) -> if (addsUp(r2)) second else first
+            r2.doubts != r1.doubts -> if (r2.doubts < r1.doubts) second else first
             r2.lines.size > r1.lines.size -> second
             else -> first
         }
     } finally { bmp.recycle() }
 }
 
-/** The read lines add up to what the receipt says was due. */
-private fun addsUp(r: Receipt): Boolean {
-    val due = r.subtotal ?: r.total ?: return false
-    return r.lines.isNotEmpty() && kotlin.math.abs(r.lines.sumOf { it.price } - due) <= 0.02
-}
-
 suspend fun ocrRows(image: InputImage): List<String> {
     val text = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image).await()
-    // Description and price are often separate blocks: regroup ML Kit's lines into printed rows. Rows run along
-    // the text's own slant (a photo taken sideways or at an angle), so positions are measured along that slant.
-    val lines = text.textBlocks.flatMap { it.lines }.mapNotNull { l ->
+    return pt.felipe.compras.logic.receiptRows(text.textBlocks.flatMap { it.lines }.mapNotNull { l ->
         val c = l.cornerPoints?.takeIf { it.size == 4 } ?: return@mapNotNull null
-        Triple(l, c, l.angle)
-    }
-    if (lines.isEmpty()) return emptyList()
-    val angle = lines.map { it.third }.sorted()[lines.size / 2]
-    val rad = Math.toRadians(angle.toDouble())
-    val cos = kotlin.math.cos(rad)
-    val sin = kotlin.math.sin(rad)
-    class Placed(val text: String, val cx: Double, val cy: Double, val x: Double, val y: Double, val h: Double, val sin: Double, val cos: Double)
-    val placed = lines.map { (l, c, a) ->
-        val cx = c.sumOf { it.x }.toDouble() / 4
-        val cy = c.sumOf { it.y }.toDouble() / 4
-        // Corner 0 is the line's top-left and 3 its bottom-left, in the text's own direction.
-        val h = kotlin.math.hypot((c[3].x - c[0].x).toDouble(), (c[3].y - c[0].y).toDouble())
-        val r = Math.toRadians(a.toDouble())
-        Placed(l.text, cx, cy, cx * cos + cy * sin, -cx * sin + cy * cos, h, kotlin.math.sin(r), kotlin.math.cos(r))
-    }
-    val h = placed.map { it.h }.sorted()[placed.size / 2].coerceAtLeast(8.0)
-    // A photo in perspective slants differently across the paper, so a price is matched to the row whose first
-    // line, followed along its own slant, passes through it. Lines are taken left to right: names start rows.
-    val rows = mutableListOf<MutableList<Placed>>()
-    for (l in placed.sortedBy { it.x }) {
-        val best = rows.minByOrNull { r -> val a = r.first(); kotlin.math.abs(-(l.cx - a.cx) * a.sin + (l.cy - a.cy) * a.cos) }
-        val off = best?.first()?.let { a -> kotlin.math.abs(-(l.cx - a.cx) * a.sin + (l.cy - a.cy) * a.cos) }
-        if (best != null && off!! < h * 0.5 && best.none { kotlin.math.abs(it.x - l.x) < h }) best += l else rows += mutableListOf(l)
-    }
-    return rows.sortedBy { it.first().y }.map { r -> r.sortedBy { it.x }.joinToString("  ") { it.text } }}
+        pt.felipe.compras.logic.ReceiptPiece(l.text, c.flatMap { listOf(it.x.toDouble(), it.y.toDouble()) })
+    })
+}
 
 /**
  * The printed rows of an invoice PDF (Pingo Doce, Intermarché, Continente…): its text when the PDF carries
@@ -272,6 +243,11 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
                     if (rows.isEmpty()) "Não se encontraram produtos. Tenta outra foto, com o talão inteiro e direito."
                     else "Confirma os itens. Toca num item para mudar. “Parece” = adivinhado pelo nome." + if (unknown > 0) " $unknown por escolher." else "",
                     color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+                )
+                // Something was misread: say so before wrong prices and packs go into the list.
+                if (rows.isNotEmpty() && (receipt.doubts > 0 || !addsUp(receipt))) Text(
+                    "A leitura não bate certo com o talão. Confere quantidades e preços, ou tira outra foto.",
+                    color = p.warn, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp),
                 )
             }
             LazyColumn(Modifier.weight(1f)) {
