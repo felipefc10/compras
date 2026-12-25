@@ -441,7 +441,7 @@ private fun Receipt(
                     Icon(Icons.Rounded.Search, null, tint = p.act, modifier = Modifier.size(20.dp))
                     Text("Sem código", color = p.act, fontWeight = FontWeight.Bold)
                 }
-                PrimaryButton("Terminar compras", enabled = cart.isNotEmpty(), modifier = Modifier.weight(1f), onClick = onFinish)
+                PrimaryButton("Terminar", enabled = cart.isNotEmpty(), modifier = Modifier.weight(1f), onClick = onFinish)
             }
         }
     }

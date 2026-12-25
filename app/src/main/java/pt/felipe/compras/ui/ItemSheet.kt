@@ -340,9 +340,9 @@ fun GhostButton(label: String, modifier: Modifier = Modifier, danger: Boolean = 
     val p = LocalPalette.current
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.height(48.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, p.line, RoundedCornerShape(12.dp))
-            .clickable(role = Role.Button, onClick = onClick),
-    ) { Text(label, color = if (danger) p.danger else p.ink, fontWeight = FontWeight.Bold) }
+        modifier = modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, p.line, RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp),
+    ) { Text(label, color = if (danger) p.danger else p.ink, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
 }
 
 fun ago(t: Long): String {
@@ -365,7 +365,7 @@ private fun StockSection(vm: AppViewModel, item: Item) {
     if (stock == null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Não é controlado em casa.", color = p.muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
-            GhostButton("Controlar em casa", Modifier.width(180.dp)) { vm.track(item) }
+            GhostButton("Controlar em casa") { vm.track(item) }
         }
         return
     }
