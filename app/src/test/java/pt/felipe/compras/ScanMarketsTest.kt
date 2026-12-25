@@ -9,6 +9,7 @@ import pt.felipe.compras.data.MarketEntry
 import pt.felipe.compras.data.Product
 import pt.felipe.compras.data.nameKey
 import pt.felipe.compras.logic.findItems
+import pt.felipe.compras.logic.marketsWith
 import pt.felipe.compras.logic.packSize
 import pt.felipe.compras.logic.productAt
 import pt.felipe.compras.logic.sameProduct
@@ -140,6 +141,18 @@ class ScanMarketsTest {
         assertEquals(listOf("Leite meio gordo"), findItems(items, "uht").map { it.name })
         assertEquals(listOf("Açúcar"), findItems(items, "ACUCAR").map { it.name })
         assertEquals(3, findItems(items, "  ").size)
+    }
+
+    @Test fun `the item called just that comes before longer names on the list`() {
+        fun item(name: String, onList: Boolean) = Item(id = name, name = name, nameKey = nameKey(name), onList = onList)
+        val items = listOf(item("Arroz de leite", true), item("Leite de coco", true), item("Leite", false))
+        assertEquals(listOf("Leite", "Leite de coco", "Arroz de leite"), findItems(items, "leite").map { it.name })
+    }
+
+    @Test fun `an item for every store stays in every store when a product is found at one`() {
+        val item = Item(id = "a", name = "Arroz", nameKey = "arroz")
+        assertEquals(emptyList<String>(), marketsWith(item, listOf("auchan")))
+        assertEquals(listOf("lidl", "auchan"), marketsWith(item.copy(markets = listOf("lidl")), listOf("auchan", "lidl")))
     }
 
     @Test fun `a pack that stays in view is one scan`() {

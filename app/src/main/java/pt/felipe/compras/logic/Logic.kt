@@ -476,14 +476,24 @@ fun savedAt(items: List<Item>, store: String, ean: String, known: Product?): Pro
     return same.singleOrNull()
 }
 
-/** Items whose name, learned receipt names or chosen products (name or brand) have every word of [query]. */
+/** The item's markets once it is also sold at [ids]. None chosen means it shows in every store, and it stays so. */
+fun marketsWith(item: Item, ids: List<String>): List<String> =
+    if (item.markets.isEmpty()) emptyList() else (item.markets + ids).distinct()
+
+/**
+ * Items whose name, learned receipt names or chosen products (name or brand) have every word of [query]: the item
+ * called just that first, then names starting with it, then what's on the list and what was bought last.
+ */
 fun findItems(items: List<Item>, query: String): List<Item> {
     val words = nameKey(query).split(" ").filter { it.isNotEmpty() }
     if (words.isEmpty()) return items
     return items.filter { item ->
         val text = (listOf(item.nameKey) + item.aliases + item.products.values.flatMap { e -> e.picks.map { nameKey(it.name + " " + it.brand) } }).joinToString(" ")
         words.all { it in text }
-    }
+    }.sortedWith(
+        compareByDescending<Item> { it.nameKey == nameKey(query) }.thenByDescending { it.nameKey.startsWith(nameKey(query)) }
+            .thenByDescending { it.onList }.thenByDescending { it.lastBought },
+    )
 }
 
 /** "1,80 €/kg" */

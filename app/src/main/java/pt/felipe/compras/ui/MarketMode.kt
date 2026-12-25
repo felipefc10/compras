@@ -197,7 +197,7 @@ fun MarketMode(vm: AppViewModel, items: List<Item>, market: Market, onClose: () 
                 CameraArea(
                     market, paused, flash, picked, m, onCode = ::onCode, onClose = { leave(onClose) },
                     onUndo = { (flash as? Flash.Added)?.undo?.invoke(); flash = null },
-                    onQty = { n -> picked?.let { vm.setCartQty(it, n) }; if (n < 1) flash = null }, onTyping = { typing = it },
+                    onQty = { n -> picked?.let { vm.setCartQty(it, n) } }, onTyping = { typing = it },
                     onUnknown = { ean -> linking = unlinked.firstOrNull { it.ean == ean } },
                 )
             }
@@ -222,6 +222,7 @@ fun MarketMode(vm: AppViewModel, items: List<Item>, market: Market, onClose: () 
                 receipt(Modifier.fillMaxWidth().weight(1f))
             }
         }
+        ToastHost(vm, Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) // the list's own is behind this screen
     }
 
     // A code linked to an item (or added as a new one) no longer waits on the receipt.
@@ -267,7 +268,7 @@ private fun FindSheet(items: List<Item>, missing: List<Item>, onClose: () -> Uni
     LaunchedEffect(Unit) { delay(300); runCatching { focus.requestFocus() } }
     val shown = remember(q, items, missing) {
         if (q.isBlank()) missing.take(20)
-        else findItems(items, q).sortedWith(compareByDescending<Item> { it.onList }.thenByDescending { it.lastBought }).take(12)
+        else findItems(items, q).take(12)
     }
     val exact = items.any { it.nameKey == nameKey(q) }
     androidx.compose.material3.ModalBottomSheet(
@@ -364,8 +365,8 @@ private fun CameraArea(
                     modifier = Modifier.weight(1f).padding(vertical = 12.dp),
                 )
                 if (f is Flash.Added) {
-                    // The quantity is set right here, on what was just picked up.
-                    if (picked != null) androidx.compose.runtime.key(picked.id) { Stepper(cartCount(picked), onQty, picked.name, onTyping = onTyping) }
+                    // The quantity is set right here, on what was just picked up. Taking it out altogether is "Desfazer".
+                    if (picked != null) androidx.compose.runtime.key(picked.id) { Stepper(cartCount(picked), onQty, picked.name, min = 1, onTyping = onTyping) }
                     IconButton(onClick = onUndo) { Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Desfazer", tint = p.actInk) }
                 } else Spacer(Modifier.width(14.dp))
             }

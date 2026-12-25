@@ -529,7 +529,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** [assign], carrying on by itself if the screen that waits for it closes. */
-    fun assignAsync(itemId: String, ean: String, known: Product?) = viewModelScope.async { assign(itemId, ean, known) }
+    fun assignAsync(itemId: String, ean: String) = viewModelScope.async { assign(itemId, ean, stores.byBarcode(null, ean)) }
 
     /** Does the work of [assignMarkets] and returns the markets where the product was found. */
     suspend fun assign(itemId: String, ean: String, known: Product?, except: String? = null): List<Market> {
@@ -547,7 +547,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             at += m
         }
         if (at.isEmpty()) return at
-        patch(item.id, mapOf("products" to products.mapValues { it.value.toMap() }, "markets" to (item.markets + at.map { it.id }).distinct()))
+        patch(item.id, mapOf("products" to products.mapValues { it.value.toMap() }, "markets" to pt.felipe.compras.logic.marketsWith(item, at.map { it.id })))
         return at
     }
 
@@ -594,7 +594,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (existing != null) {
             val fields = mutableMapOf<String, Any?>(
                 "products" to withFound(existing.products).mapValues { it.value.toMap() },
-                "markets" to (existing.markets + markets).distinct(),
+                "markets" to pt.felipe.compras.logic.marketsWith(existing, markets),
             )
             if (check.ean !in existing.eans && pt.felipe.compras.logic.findByEan(listOf(existing), check.ean, null) == null) fields["eans"] = existing.eans + check.ean
             val already = existing.onList && !existing.inCart
@@ -634,22 +634,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Put-away: the [n]-th pack of this item scanned in this session. Packs the purchase already counted
-     * ("Terminar compras" or a receipt today) are only confirmed; extra ones are added. Says whether it was added.
+     * ("Terminar compras" or a receipt today) are only confirmed; extra ones are added. [item] is [PutBack.after] of
+     * the pack before, since fast taps arrive before the list has refreshed.
      */
     fun putAway(item: Item, n: Int): PutBack {
         val now = System.currentTimeMillis()
-        if (!pt.felipe.compras.logic.putAwayAdds(item, n, now)) return PutBack(false) {}
-        patch(item.id, mapOf("stock" to FieldValue.increment(1), "snoozed" to false, "lastBought" to now, "lastBoughtQty" to n, "bought" to pt.felipe.compras.logic.afterScan(item, 1, now).toMaps()) + scanSource(item, now))
-        return PutBack(true) {
+        if (!pt.felipe.compras.logic.putAwayAdds(item, n, now)) return PutBack(false, item, item) {}
+        val source = scanSource(item, now)
+        val after = item.copy(
+            stock = (item.stock ?: 0) + 1, snoozed = false, lastBought = now, lastBoughtQty = n,
+            lastBoughtBy = if (source.isEmpty()) item.lastBoughtBy else "scan", bought = pt.felipe.compras.logic.afterScan(item, 1, now),
+        )
+        patch(item.id, mapOf("stock" to FieldValue.increment(1), "snoozed" to false, "lastBought" to now, "lastBoughtQty" to n, "bought" to after.bought.toMaps()) + source)
+        return PutBack(true, item, after) {
             patch(item.id, mapOf(
-                "stock" to FieldValue.increment(-1), "lastBought" to item.lastBought, "lastBoughtQty" to item.lastBoughtQty,
+                // An item that wasn't counted at home goes back to not being counted.
+                "stock" to if (item.stock == null) null else FieldValue.increment(-1), "lastBought" to item.lastBought, "lastBoughtQty" to item.lastBoughtQty,
                 "lastBoughtBy" to item.lastBoughtBy, "bought" to item.bought.toMaps(), "snoozed" to item.snoozed,
             ))
         }
     }
 
-    /** One pack put away: whether it was added (or already counted by the purchase), and how to take it back. */
-    class PutBack(val added: Boolean, val undo: () -> Unit)
+    /** One pack put away: whether it was added (or already counted by the purchase), the item around it, and how to take it back. */
+    class PutBack(val added: Boolean, val before: Item, val after: Item, val undo: () -> Unit)
 
     /** Several packs of one item at once (an unknown code linked after put-away). Returns how many were added. */
     fun putAwayMany(item: Item, n: Int): Int {
@@ -752,7 +759,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val merged = if (cur == null || cur.mode == Mode.CHEAPEST || entry.mode == Mode.CHEAPEST) entry
                 else cur.copy(picks = (cur.picks + entry.picks).distinctBy { it.id })
             fields["products"] = (found.products + (at.id to merged)).mapValues { it.value.toMap() }
-            fields["markets"] = (found.markets + at.id).distinct()
+            fields["markets"] = pt.felipe.compras.logic.marketsWith(found, listOf(at.id))
         }
         if (onList && !found.onList) fields += mapOf("onList" to true, "inCart" to false, "addedAt" to System.currentTimeMillis())
         // Increment, so a count the other phone changed meanwhile isn't overwritten.
@@ -795,8 +802,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         else // checkedAt = 0: refresh right away, which also records each product's barcode
             MarketEntry(Mode.PICK, picks = picks.map { it.copy(qty = packQty(it)) }, manual = cur?.manual, checkedAt = 0)
         val products = item.products + (market.id to entry)
-        val markets = if (market.id in item.markets) item.markets else item.markets + market.id
-        patch(item.id, mapOf("products" to products.mapValues { it.value.toMap() }, "markets" to markets))
+        patch(item.id, mapOf("products" to products.mapValues { it.value.toMap() }, "markets" to pt.felipe.compras.logic.marketsWith(item, listOf(market.id))))
     }
 
     fun saveMarkets(markets: List<Market>) = repo.saveMarkets(id, markets)
@@ -904,7 +910,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (marketId !in Stores.ONLINE) {
                     val cur = item.products[marketId] ?: MarketEntry()
                     f["products"] = (item.products + (marketId to cur.copy(manual = packPrice))).mapValues { it.value.toMap() }
-                    if (marketId !in item.markets) f["markets"] = item.markets + marketId
+                    f["markets"] = pt.felipe.compras.logic.marketsWith(item, listOf(marketId))
                 }
             }
             iid to f
@@ -975,14 +981,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * what the other stores call it. The second value is what the barcode is when this market doesn't have it.
      */
     suspend fun productFor(ean: String, market: Market): Pair<Product?, Product?> {
-        if (market.id in Stores.BARCODE) {
-            val here = runCatching { pt.felipe.compras.logic.productAt(stores, market.id, ean, null) }.getOrNull()
-            return if (here != null) here to here else null to runCatching { stores.byBarcode(null, ean) }.getOrNull()
-        }
+        // What the code is, first: a store that doesn't know it may answer with something else entirely.
+        val known = stores.byBarcode(null, ean)
+        suspend fun at(store: String) = runCatching { pt.felipe.compras.logic.productAt(stores, store, ean, known) }.getOrNull()
+        if (market.id in Stores.BARCODE) return at(market.id).let { it to (it ?: known) }
         // Asked at the same time: the product is in your hand and each store can take seconds to answer.
         val names = kotlinx.coroutines.coroutineScope {
-            Stores.BARCODE.map { s -> async { runCatching { pt.felipe.compras.logic.productAt(stores, s, ean, null) }.getOrNull() } }.awaitAll().filterNotNull()
-        }.ifEmpty { listOfNotNull(runCatching { stores.byBarcode(null, ean) }.getOrNull()) }
+            Stores.BARCODE.map { s -> async { at(s) } }.awaitAll().filterNotNull()
+        }.ifEmpty { listOfNotNull(known) }
         return runCatching { productByNames(stores, market.id, ean, names, items()) }.getOrNull() to names.firstOrNull()
     }
 

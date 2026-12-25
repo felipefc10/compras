@@ -178,8 +178,9 @@ fun ScanLinkSheet(vm: AppViewModel, ean: String, found: Product?, items: List<It
     val same = remember(items, found) { found?.let { pt.felipe.compras.logic.likelySameItem(items, it.name, it.brand) } }
     val words = pt.felipe.compras.logic.coreWords(found?.name ?: "", found?.brand ?: "").toSet()
     val candidates = remember(items, query, words, same) {
-        val pool = if (query.isNotBlank()) pt.felipe.compras.logic.findItems(items, query) else items.filter { it.onList && !it.inCart && it.id != same?.id }
-        pool.sortedWith(compareByDescending<Item> { pt.felipe.compras.logic.coreWords(it.name).count { w -> w in words } }.thenByDescending { it.onList }).take(8)
+        val pool = if (query.isNotBlank()) pt.felipe.compras.logic.findItems(items, query)
+            else items.filter { it.onList && !it.inCart && it.id != same?.id }.sortedByDescending { pt.felipe.compras.logic.coreWords(it.name).count { w -> w in words } }
+        pool.take(8)
     }
     // What a new item would be called: what you typed, else the product's generic name ("Queijo emmental").
     val newName = query.trim().ifEmpty { found?.let { pt.felipe.compras.logic.genericName(it.name, it.brand) } ?: "" }

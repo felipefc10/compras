@@ -130,7 +130,7 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, hidden: Boole
         vm.linkEan(current, ean)
         codeNote = "Código ligado. A procurar nas lojas…"
         scope.launch {
-            val at = vm.assignAsync(item.id, ean, null).await() // goes on if the sheet closes meanwhile
+            val at = vm.assignAsync(item.id, ean).await() // goes on if the sheet closes meanwhile
             codeNote = if (at.isEmpty()) "Código ligado: da próxima vez basta ler. As lojas online não o encontram."
             else "Código ligado, com o preço de hoje: ${at.joinToString(", ") { it.name }}."
         }
@@ -270,7 +270,8 @@ private fun MarketRow(vm: AppViewModel, item: Item, m: Market, onPick: (String) 
                 }
             }
         }
-        if (on) Column(Modifier.padding(start = 46.dp, end = 12.dp, bottom = 12.dp)) {
+        // An item for every store has none ticked, but what is chosen at each one still shows.
+        if (on || (item.markets.isEmpty() && e != null)) Column(Modifier.padding(start = 46.dp, end = 12.dp, bottom = 12.dp)) {
             if (e?.mode == Mode.CHEAPEST) {
                 Text(
                     "O mais barato por kg/L para “${e.term}”" + (if (e.filter.isNotBlank()) " (${e.filter})" else "") + (e.best?.let { " — agora: ${it.name}" } ?: ""),

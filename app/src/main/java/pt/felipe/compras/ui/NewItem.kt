@@ -125,9 +125,12 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
         code = ean; hand = null; known = null
         if (choice is Choice.Pick) choice = Choice.NameOnly
         pt.felipe.compras.logic.findByEan(items, ean, null)?.first?.let { have ->
-            name = have.name; category = have.category
+            // Adding goes to that item, which has the code already; a name typed after this is another item, without it.
+            code = ""; name = have.name; category = have.category
             note = "Este código já é de ${have.name}."
-        } ?: run { note = "A procurar o código $ean…" }
+            return
+        }
+        note = "A procurar o código $ean…"
         val m = searchAt
         scope.launch {
             val (here, what) = if (m != null) vm.productFor(ean, m) else null to runCatching { vm.stores.byBarcode(null, ean) }.getOrNull()
@@ -144,12 +147,15 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
 
     fun confirm() {
         if (name.isBlank()) return
+        // Another product chosen after the one in your hand: the code isn't its.
+        val other = hand != null && (choice as? Choice.Pick)?.product.let { it != null && it.id != hand?.id }
+        val ean = if (other) "" else code
         val id = vm.createItem(
             name = name, category = category, choice = choice, at = searchAt, results = results.orEmpty(),
-            qty = qty, onList = !forStock, stock = if (forStock) have else null, min = if (forStock) min else 0, ean = code,
+            qty = qty, onList = !forStock, stock = if (forStock) have else null, min = if (forStock) min else 0, ean = ean,
         )
         // As with any code linked: the product is found at the other stores too.
-        if (code.isNotBlank()) vm.assignMarkets(id, code, known, except = if (choice is Choice.Pick) searchAt?.id else null)
+        if (ean.isNotBlank()) vm.assignMarkets(id, ean, known, except = if (choice is Choice.Pick) searchAt?.id else null)
         onDone(id)
     }
 

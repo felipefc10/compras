@@ -1,6 +1,5 @@
 package pt.felipe.compras.ui
 
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import android.media.AudioManager
 import android.media.ToneGenerator
@@ -12,9 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -47,7 +44,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 import pt.felipe.compras.data.Item
 import pt.felipe.compras.data.Product
 import pt.felipe.compras.data.nameKey
@@ -135,7 +131,7 @@ private data class LastRead(val itemId: String?, val text: String)
  * stands for: six cartons of milk are one read and five taps, and a wrong read is taken back with −.
  */
 @Composable
-private fun LastReadBar(last: LastRead, name: String, n: Int, onMinus: () -> Unit, onPlus: () -> Unit) {
+private fun LastReadBar(last: LastRead, name: String, n: Int, onMinus: () -> Unit, onPlus: () -> Unit, onTyping: (Boolean) -> Unit) {
     val p = LocalPalette.current
     Row(
         Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(12.dp))
@@ -143,23 +139,10 @@ private fun LastReadBar(last: LastRead, name: String, n: Int, onMinus: () -> Uni
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(last.text, color = p.actInk, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
-        if (last.itemId != null) TapStepper(n, name, onMinus, onPlus)
-    }
-}
-
-/** − n + where each tap is one pack, recorded one at a time. */
-@Composable
-private fun TapStepper(n: Int, label: String, onMinus: () -> Unit, onPlus: () -> Unit) {
-    val p = LocalPalette.current
-    Row(Modifier.height(48.dp).clip(RoundedCornerShape(10.dp)).background(p.surface), verticalAlignment = Alignment.CenterVertically) {
-        @Composable
-        fun tap(sign: String, what: String, onClick: () -> Unit) = Box(
-            Modifier.size(44.dp, 48.dp).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = "$what $label" },
-            contentAlignment = Alignment.Center,
-        ) { Text(sign, color = p.act, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
-        tap("−", "Menos", onMinus)
-        Text("$n", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = p.ink, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.width(32.dp))
-        tap("+", "Mais", onPlus)
+        // Each pack is recorded by itself, so each can be taken back by itself.
+        if (last.itemId != null) androidx.compose.runtime.key(last.itemId) {
+            Stepper(n, { to -> repeat(to - n) { onPlus() }; repeat(n - to) { onMinus() } }, name, onTyping = onTyping)
+        }
     }
 }
 
@@ -173,15 +156,18 @@ fun PutAwayScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, I
     val view = LocalView.current
     val tally = remember { PutAway() }
     val undos = remember { mutableMapOf<String, ArrayDeque<AppViewModel.PutBack>>() } // item id -> how to take back each pack
+    val current = remember { mutableMapOf<String, Item>() } // items as the last tap left them: the list refreshes later
     var version by remember { mutableIntStateOf(0) }
     var last by remember { mutableStateOf<LastRead?>(null) }
+    var typing by remember { mutableStateOf(false) } // a quantity being typed: nothing else may be read meanwhile
     val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70) }.getOrNull() }
     DisposableEffect(Unit) { onDispose { tone?.release() } }
     val byId = items.associateBy { it.id }
 
     fun store(itemId: String) {
-        val now = vm.item(itemId) ?: return
+        val now = current[itemId] ?: vm.item(itemId) ?: return
         val put = vm.putAway(now, tally.stored(itemId))
+        current[itemId] = put.after
         if (put.added) tally.markAdded(itemId)
         undos.getOrPut(itemId) { ArrayDeque() }.addLast(put)
         last = LastRead(itemId, now.name + if (put.added) "" else " · já contado nas compras")
@@ -190,6 +176,7 @@ fun PutAwayScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, I
     fun takeBack(itemId: String) {
         val put = undos[itemId]?.removeLastOrNull() ?: return
         put.undo()
+        current[itemId] = put.before
         tally.takeBack(itemId, put.added)
         last = if ((tally.known[itemId] ?: 0) > 0) LastRead(itemId, byId[itemId]?.name.orEmpty()) else null
         version++
@@ -200,7 +187,7 @@ fun PutAwayScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, I
         continuous = true,
         onClose = { onFinish(tally.unknown.toMap()) },
         onResult = { ean ->
-            if (tally.accept(ean, System.currentTimeMillis())) {
+            if (!typing && tally.accept(ean, System.currentTimeMillis())) {
                 val hit = pt.felipe.compras.logic.findByEan(items, ean, null)?.first
                 if (hit != null) {
                     store(hit.id)
@@ -217,7 +204,7 @@ fun PutAwayScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, I
         },
     ) {
         @Suppress("UNUSED_EXPRESSION") version // recompose on each scan
-        last?.let { l -> LastReadBar(l, byId[l.itemId]?.name.orEmpty(), tally.known[l.itemId] ?: 0, onMinus = { l.itemId?.let(::takeBack) }, onPlus = { l.itemId?.let(::store) }) }
+        last?.let { l -> LastReadBar(l, byId[l.itemId]?.name.orEmpty(), tally.known[l.itemId] ?: 0, onMinus = { l.itemId?.let(::takeBack) }, onPlus = { l.itemId?.let(::store) }, onTyping = { typing = it }) }
         Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("ARRUMADOS", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = Color.White, modifier = Modifier.weight(1f))
@@ -251,6 +238,7 @@ fun UseUpScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, Int
     val used = remember { linkedMapOf<String, ArrayDeque<AppViewModel.Used>>() } // item id -> each pack used in this session
     var version by remember { mutableIntStateOf(0) }
     var last by remember { mutableStateOf<LastRead?>(null) }
+    var typing by remember { mutableStateOf(false) } // a quantity being typed: nothing else may be read meanwhile
     val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70) }.getOrNull() }
     DisposableEffect(Unit) { onDispose { tone?.release() } }
     val byId = items.associateBy { it.id }
@@ -276,7 +264,7 @@ fun UseUpScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, Int
         continuous = true,
         onClose = { onFinish(tally.unknown.toMap()) },
         onResult = { ean ->
-            if (tally.accept(ean, System.currentTimeMillis())) {
+            if (!typing && tally.accept(ean, System.currentTimeMillis())) {
                 val hit = pt.felipe.compras.logic.findByEan(items, ean, null)?.first
                 if (hit != null) {
                     use(hit.id)
@@ -294,7 +282,7 @@ fun UseUpScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, Int
     ) {
         @Suppress("UNUSED_EXPRESSION") version // recompose on each scan
         val total = used.values.sumOf { it.size } + tally.unknown.values.sum()
-        last?.let { l -> LastReadBar(l, byId[l.itemId]?.name.orEmpty(), used[l.itemId]?.size ?: 0, onMinus = { l.itemId?.let(::takeBack) }, onPlus = { l.itemId?.let(::use) }) }
+        last?.let { l -> LastReadBar(l, byId[l.itemId]?.name.orEmpty(), used[l.itemId]?.size ?: 0, onMinus = { l.itemId?.let(::takeBack) }, onPlus = { l.itemId?.let(::use) }, onTyping = { typing = it }) }
         Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("GASTOS", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = Color.White, modifier = Modifier.weight(1f))
