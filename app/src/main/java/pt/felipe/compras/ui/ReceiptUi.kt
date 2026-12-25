@@ -78,6 +78,8 @@ import pt.felipe.compras.logic.addsUp
 import pt.felipe.compras.logic.eur
 import pt.felipe.compras.logic.matchReceipt
 import pt.felipe.compras.logic.parseReceipt
+import pt.felipe.compras.logic.receiptRows
+import pt.felipe.compras.logic.secondReadingWins
 import java.io.File
 
 /**
@@ -90,31 +92,31 @@ suspend fun ocrRows(ctx: Context, uri: Uri): List<String> {
     val bmp = kotlinx.coroutines.withContext(Default) { pt.felipe.compras.data.Photos.upright(ctx, uri, 3200) }
         ?: return ocrRows(kotlinx.coroutines.withContext(Default) { InputImage.fromFilePath(ctx, uri) })
     try {
-        val first = ocrRows(InputImage.fromBitmap(bmp, 0))
+        val pieces = ocrPieces(InputImage.fromBitmap(bmp, 0))
+        val first = kotlinx.coroutines.withContext(Default) { receiptRows(pieces) }
         val r1 = kotlinx.coroutines.withContext(Default) { parseReceipt(first) }
         if (addsUp(r1) && r1.doubts == 0) return first
-        val sharp = kotlinx.coroutines.withContext(Default) { pt.felipe.compras.data.Photos.contrast(bmp) }
+        val sharp = kotlinx.coroutines.withContext(Default) { pt.felipe.compras.data.Photos.contrast(bmp, pieces.map { it.corners }) }
         val second = try { ocrRows(InputImage.fromBitmap(sharp, 0)) } finally { sharp.recycle() }
         val r2 = kotlinx.coroutines.withContext(Default) { parseReceipt(second) }
-        return when {
-            addsUp(r1) != addsUp(r2) -> if (addsUp(r2)) second else first
-            r2.doubts != r1.doubts -> if (r2.doubts < r1.doubts) second else first
-            r2.lines.size > r1.lines.size -> second
-            else -> first
-        }
+        return if (secondReadingWins(r1, r2)) second else first
     } finally { bmp.recycle() }
 }
 
 suspend fun ocrRows(image: InputImage): List<String> {
+    val pieces = ocrPieces(image)
+    return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { receiptRows(pieces) }
+}
+
+private suspend fun ocrPieces(image: InputImage): List<pt.felipe.compras.logic.ReceiptPiece> {
     // Cancelling waits for the reader to finish: the photo must not be freed while it is being read.
     val text = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image).await()
     }
-    val pieces = text.textBlocks.flatMap { it.lines }.mapNotNull { l ->
+    return text.textBlocks.flatMap { it.lines }.mapNotNull { l ->
         val c = l.cornerPoints?.takeIf { it.size == 4 } ?: return@mapNotNull null
         pt.felipe.compras.logic.ReceiptPiece(l.text, c.flatMap { listOf(it.x.toDouble(), it.y.toDouble()) })
     }
-    return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { pt.felipe.compras.logic.receiptRows(pieces) }
 }
 
 /**
@@ -233,7 +235,7 @@ fun ReadingDialog(onCancel: (() -> Unit)?) {
 }
 
 /** One receipt line under review. */
-private class Row(val text: String, itemId: String?, qty: Int, val price: Double, val weighed: Boolean, include: Boolean, val how: Match) {
+private class Row(val text: String, itemId: String?, qty: Int, val price: Double, val weighed: Boolean, val perKg: Double?, include: Boolean, val how: Match) {
     var itemId by mutableStateOf(itemId)
     var qty by mutableStateOf(qty)
     var include by mutableStateOf(include)
@@ -249,7 +251,7 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
     val p = LocalPalette.current
     val rows = remember(receipt) {
         val open = pt.felipe.compras.logic.openPurchases(items, System.currentTimeMillis())
-        matchReceipt(receipt, items, open).map { m -> Row(m.line.text, m.item?.id, m.line.qty, m.line.price, m.line.weighed, m.tick, m.how) }.toMutableStateList()
+        matchReceipt(receipt, items, open).map { m -> Row(m.line.text, m.item?.id, m.line.qty, m.line.price, m.line.weighed, m.line.perKg, m.tick, m.how) }.toMutableStateList()
     }
     var market by remember { mutableStateOf(markets.firstOrNull { it.id == receipt.store }) }
     var choosing by remember { mutableStateOf<Int?>(null) }
@@ -292,7 +294,8 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
                 )
                 // Something was misread: say so before wrong prices and packs go into the list.
                 if (rows.isNotEmpty() && (receipt.doubts > 0 || !addsUp(receipt))) Text(
-                    "A leitura não bate certo com o talão. Confere quantidades e preços, ou tira outra foto.",
+                    if (addsUp(receipt)) "Houve linhas difíceis de ler. Confere quantidades e preços."
+                    else "A leitura não bate certo com o talão. Confere quantidades e preços, ou tira outra foto.",
                     color = p.warn, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp),
                 )
             }
@@ -343,7 +346,7 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
                 if (rows.isEmpty()) { onRetry(); return@PrimaryButton }
                 if (shop == null) { pickMarket = true; return@PrimaryButton }
                 // The price per pack changes with the packs: the line total doesn't.
-                val applied = ready.map { AppViewModel.ReceiptApply(it.text, it.itemId!!, it.qty, it.price, it.weighed) }
+                val applied = ready.map { AppViewModel.ReceiptApply(it.text, it.itemId!!, it.qty, it.price, it.weighed, it.perKg) }
                 vm.applyReceipt(shop.id, applied, pt.felipe.compras.logic.receiptKey(receipt), partial = ready.size < rows.size)
                 onClose(applied)
             }

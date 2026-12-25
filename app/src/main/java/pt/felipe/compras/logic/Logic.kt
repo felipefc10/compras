@@ -23,6 +23,8 @@ data class Price(
     val promo: Boolean = false,
     val manual: Boolean = false,
     val market: String? = null,
+    /** Pack size of a typed or receipt price ("200 g"), when known. */
+    val size: String = "",
 )
 
 /** Best price for an item at one market. A chosen product wins over a typed price. */
@@ -36,7 +38,7 @@ fun priceAt(item: Item, marketId: String): Price? {
         val best = candidates.minBy { it.price!! }
         return Price(best.price!!, best.unitPrice, best.unit, best, best.promo)
     }
-    return e.manual?.let { Price(it, manual = true) }
+    return e.manual?.let { Price(it, e.unitPrice, e.unit, manual = true, size = e.size) }
 }
 
 /** A price per kg, L or unit ([unit] is "kg", "L" or "un"), so different pack sizes can be compared. */
@@ -66,7 +68,21 @@ fun perUnit(price: Double, unitPrice: Double?, unit: String?, size: String = "",
     }
 }
 
-fun perUnit(p: Price): PerUnit? = perUnit(p.price, p.unitPrice, p.unit, p.product?.size.orEmpty(), p.product?.name.orEmpty())
+fun perUnit(p: Price): PerUnit? = perUnit(p.price, p.unitPrice, p.unit, p.product?.size ?: p.size, p.product?.name.orEmpty())
+
+/** What a typed price buys: "200 g" is the pack's size, "17,60" the price per kilo on the label, blank forgets both. */
+fun withSize(e: MarketEntry, typed: String): MarketEntry {
+    val t = typed.trim()
+    val perKg = t.replace(Regex("""(?i)\s*€?\s*(/\s*kg)?$"""), "").replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 }
+    return when {
+        packSize(t)?.let { it.first > 0 } == true -> e.copy(size = t, unitPrice = null, unit = null)
+        perKg != null -> e.copy(size = "", unitPrice = perKg, unit = "kg")
+        else -> e.copy(size = "", unitPrice = null, unit = null)
+    }
+}
+
+/** [withSize]'s text for what is stored. */
+fun sizeText(e: MarketEntry?): String = e?.size?.ifBlank { null } ?: e?.unitPrice?.let { String.format(Locale.forLanguageTag("pt-PT"), "%.2f", it) + " €/" + (e.unit ?: "kg") }.orEmpty()
 fun perUnit(p: Product): PerUnit? = p.price?.let { perUnit(it, p.unitPrice, p.unit, p.size, p.name) }
 
 /** [index] = the cheapest option; [perUnitWins] = it was picked by €/kg (or L, un) and is not the lowest shelf price. */

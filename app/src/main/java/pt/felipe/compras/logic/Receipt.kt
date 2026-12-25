@@ -5,8 +5,8 @@ import pt.felipe.compras.data.nameKey
 import kotlin.math.round
 
 /** One product line on a receipt. [qty] = packs (weighed items count as 1). [price] = line total. */
-/** [weighed] = sold by weight: [price] is that bag's price, not a pack price to remember. */
-data class ReceiptLine(val text: String, val qty: Int, val price: Double, val unitPrice: Double, val weighed: Boolean = false)
+/** [weighed] = sold by weight: [price] is that bag's price, not a pack price to remember; [perKg] is the printed €/kg. */
+data class ReceiptLine(val text: String, val qty: Int, val price: Double, val unitPrice: Double, val weighed: Boolean = false, val perKg: Double? = null)
 
 /**
  * [subtotal] = before card/coupon discounts (what Cartão Continente lists as the purchase value).
@@ -22,6 +22,17 @@ data class Receipt(
 fun addsUp(r: Receipt): Boolean {
     val due = r.subtotal ?: r.total ?: return false
     return r.lines.isNotEmpty() && kotlin.math.abs(r.lines.sumOf { it.price } + r.deposits - due) <= 0.015
+}
+
+/**
+ * Which of two readings of the same photo to keep: true for [second]. One without products never wins; one that adds
+ * up beats one that doesn't; then the one with more products read without a doubt. A tie keeps the first.
+ */
+fun secondReadingWins(first: Receipt, second: Receipt): Boolean {
+    if (first.lines.isEmpty() || second.lines.isEmpty()) return second.lines.isNotEmpty()
+    if (addsUp(first) != addsUp(second)) return addsUp(second)
+    val sure = compareValues(second.lines.size - second.doubts, first.lines.size - first.doubts)
+    return if (sure != 0) sure > 0 else second.doubts < first.doubts
 }
 
 /** Tells one receipt from another: the same store, lines and total read again give the same key. */
@@ -43,18 +54,18 @@ private val AUCHAN_CODE = Regex("""^[I1l|][0-9]\s+""")
 private val PINGO_CODE = Regex("""^[A-I]\s+(?=[\p{L}\d9ºª°])""")
 private val DEPOSIT_MARK = Regex("""^[9ºª°]\s?(?=\p{L}{2})""")
 /** Mercadona prints packs, name, unit price (only for two or more packs), total and tax letter: "4 Q. RALADO  1,95  7,80 B". */
-private val COUNTED = Regex("""^(\d{1,2})(?:\s(?=[\p{L}\d])|(?=\p{L}))(.*?\p{L}.*?)(?:\s+(\d{1,4}[.,]\d{2}))?(?:\s+(\d{1,4}[.,]\d{2})\s*[A-Z]?)$""")
+private val COUNTED = Regex("""^(\d{1,2})(?:\s(?=[\p{L}\d])|(?=\p{L}))(.*?\p{L}.*?)(?:(?:\s+|(?<=\p{L}{3}))(\d{1,4}[.,]\d{2}))?(?:\s+(\d{1,4}[.,]\d{2})\s*[A-Z]?)$""")
 private val COUNTED_START = Regex("""^\d{1,2}\s?(?=\p{L}|\d+\s)""")
 /** Mercadona weighed goods, on the row under the name: "0,726 kg  1,15 €/kg  0,83". */
 private val WEIGHED_ROW = Regex("""^(\d{1,2}[.,]\d{3})\s*kg\s+(\d{1,4}[.,]\d{2})\s*(?:€|EUR)?\s*/\s*kg(?:\s+(\d{1,4}[.,]\d{2}))?""", RegexOption.IGNORE_CASE)
 /** Name, packs x unit price and total on one row: "E AZEITONA VER SC 165G  2 X 1,29  2,58" (Pingo Doce). */
-private val NAME_QTY = Regex("""^(.*?\p{L}.*?)(\s+)(\d{1,2}|\d{1,2}[.,]\d{3}(?:\s*kg)?)\s*[xX×]\s*(\d{1,4}[.,]\d{2})(?:\s*(?:€|EUR)?(?:\s*/\s*kg)?\s+(\d{1,4}[.,]\d{2})\s*[A-Z]?)?$""")
+private val NAME_QTY = Regex("""^(.*?\p{L}.*?)(\s+)(\d{1,2}|\d{1,2}[.,]\d{3}(?:\s*kg)?)\s*[xX×]\s*(\d{1,4}[.,]\d{2})(?:\s*(?:€|EUR)?(?:\s*/\s*kg)?\s+(?:(\d{1,4}[.,]\d{2})|[\d.,]{1,6})\s*[A-Z]?)?$""")
 /** A discount in brackets: "Poupança Imediata  (0,40)". */
 private val BRACKETS = Regex("""\((\d{1,4}[.,]\d{2})\)\s*$""")
 /** A price without its comma, with the tax letter if any. Not a size: "ARROZ  500 G". */
 private val NO_COMMA = Regex("""\s{2,}(\d{1,2})(\d{2})(\s*[A-FHI])?$""")
-/** The card slip's own row, "Compra 70,06 EUR", not a promotion that goes on in words ("Compra 5,00 EUR para ganhar"). */
-private val CARD_SLIP = Regex("""^compra\s+(\d{1,4}[.,]\d{2})\s*(?:€|EUR)(?!.*\p{L}{3})""", RegexOption.IGNORE_CASE)
+/** The card slip's own row, "Compra 70,06 EUR", not a promotion that goes on in words ("Compra 5,00 EUR para ganhar"). OCR reads € as e. */
+private val CARD_SLIP = Regex("""^compra\s+(\d{1,4}[.,]\d{2})\s*(?:€|EUR|[e£](?!\p{L}))(?!.*\p{L}{3})""", RegexOption.IGNORE_CASE)
 private val DISCOUNT = listOf("desconto", "poupanca", "promocao", "oferta", "desc ")
 private val STORES = listOf(
     "continente" to listOf("continente", "modelo continente", "sonae"),
@@ -79,7 +90,7 @@ private fun isHeader(k: String): Boolean =
 /** Card payment rows, printed after the total with the same amount. */
 private val CARD = listOf("visa", "mastercard", "maestro", "multibanco", "mb way", "cartao bancario", "cartao de credito", "cartao de debito", "tpa")
 private val BARE_PRICE = Regex("""^\s*(\d{1,4}[.,]\d{2})\s*(?:€|EUR)?\s*$""")
-private val TOTAL_AMOUNT = Regex("""(?<![\p{L}\d)(])(\d{1,4}[.,]\d{2})\s*(?:€|EUR)?\s*$""")
+private val TOTAL_AMOUNT = Regex("""(?<![\p{L}\d)(])(\d{1,4}[.,]\d{2})\s*(?:€|EUR|[eE£])?\s*$""")
 
 /**
  * "3  2.39  7.17" is "3 X 2,39 = 7,17" with the X lost. Three packs of 2,39 is the reliable part: a misread
@@ -99,7 +110,7 @@ private fun r2(d: Double) = round(d * 100) / 100
 
 /** Zeros the camera read for the letter O inside a word: "FRANG0", "OV0S". Sizes ("500G", "10OML") stay as they are. */
 private fun lettersO(name: String): String =
-    name.replace(Regex("""(?<=\p{L})0(?=\p{L})|(?<=\p{L}{3})0(?![\d.,\p{L}])"""), "O")
+    name.replace(Regex("""(?<=\p{L})0(?=\p{L})|(?<=\p{L}{3})0(?![\d.,\p{L}])|(?<![\p{L}\d.,])0(?=\p{L}{3})"""), "O")
 
 /**
  * Reads receipt text (one printed row per line, as OCR or a web page gives it) into product lines.
@@ -150,6 +161,7 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
     var pendingName: String? = null // a product row whose "N X price total" comes on the next row
     val taken = mutableMapOf<Int, Double>() // line -> what unsigned discount rows took off it
     var totalNext = false // a TOTAL row whose amount the camera put on the row below
+    var toPay: Double? = null // the amount of the "TOTAL A PAGAR" / "TOTAL PAGO" row, after every discount
     val paid = mutableListOf<Double>() // amounts on TOTAL and card-payment rows: the one that was paid is among them
     val alt = mutableMapOf<Int, Double>() // line -> packs x unit price, when the printed line total disagrees
     var deposits = 0.0 // bottle deposits are charged but are not product lines
@@ -166,7 +178,7 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
         val computed = r2(n * unit)
         val price = printed ?: computed
         val packs = if (weighed) 1 else n.toInt().coerceIn(1, 99)
-        out += ReceiptLine(name, packs, price, r2(price / packs), weighed)
+        out += ReceiptLine(name, packs, price, r2(price / packs), weighed, unit.takeIf { weighed })
         if (printed != null) { if (kotlin.math.abs(printed - computed) > 0.02) { alt[out.lastIndex] = computed; doubts++ } else agree++ }
         pendingName = null; pendingQty = null
     }
@@ -192,7 +204,7 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
         if (kt.startsWith("total") || k.contains(" total ") || kt.startsWith("a pagar")) {
             // The amount must stand on its own: ")i0,46" is a misread 10,46, not 0,46.
             val amount = TOTAL_AMOUNT.find(row)?.groupValues?.get(1)?.let(::num)
-            if (amount != null) paid += amount else if (!ended) totalNext = true
+            if (amount != null) { paid += amount; if (toPay == null && (kt.contains("pagar") || kt.contains("pago"))) toPay = amount } else if (!ended) totalNext = true
             ended = true; continue
         }
         // A card payment row ends the products and carries what was paid, even when the TOTAL row is unreadable.
@@ -219,7 +231,9 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
                 if (k.contains("deposito")) deposits += last
                 else if (n > 0 && name.count(Char::isLetter) >= 3) {
                     // Only one amount for several packs: the unit price or the total was lost. The tax letter follows the total.
-                    if (unit != null) counted(lettersO(name), n.toDouble(), false, unit, last)
+                    // One pack has no unit price: a number before the total is a size in the name.
+                    if (unit != null && n == 1 && unit != last) { out += ReceiptLine(lettersO(PRICE_END.replace(row, "").replace(COUNTED_START, "").trim()), 1, last, last); pendingName = null }
+                    else if (unit != null) counted(lettersO(name), n.toDouble(), false, unit, last)
                     else {
                         val bare = n > 1 && !Regex("""[A-Z]$""").containsMatchIn(row)
                         if (n > 1) doubts++
@@ -273,6 +287,7 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
             val n = num(q.groupValues[1])
             val weighed = unit == "kg" || unit == "g" || n % 1.0 != 0.0
             val packs = if (weighed) 1 else n.toInt().coerceIn(1, 99)
+            val perKg = num(q.groupValues[3]).takeIf { weighed && unit != "g" }
             val name = row.substring(q.range.last + 1).let { PRICE_END.replace(it, "") }.replace(Regex("""(?i)euro?\s*(/\s*kg)?"""), "").trim()
             // A price at the end only counts as the line total if it comes after "N x unit".
             val endPrice = PRICE_END.find(row)?.takeIf { it.range.first > q.range.last }?.groupValues?.get(1)?.let(::num)
@@ -282,21 +297,21 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
             // receipt's own total decides below.
             val other = computed.takeIf { endPrice != null && kotlin.math.abs(endPrice - computed) > 0.02 }
             if (name.count(Char::isLetter) >= 3) {
-                out += ReceiptLine(name.trim(), packs, lineTotal, r2(lineTotal / packs), weighed); pendingName = null
+                out += ReceiptLine(name.trim(), packs, lineTotal, r2(lineTotal / packs), weighed, perKg); pendingName = null
                 other?.let { alt[out.lastIndex] = it }; continue
             }
             val pn = pendingName
             if (pn != null) {
                 pendingName = null
                 unpriced.remove(pn)
-                if (!nameKey(pn).contains("deposito")) { out += ReceiptLine(pn, packs, lineTotal, r2(lineTotal / packs), weighed); other?.let { alt[out.lastIndex] = it } }
+                if (!nameKey(pn).contains("deposito")) { out += ReceiptLine(pn, packs, lineTotal, r2(lineTotal / packs), weighed, perKg); other?.let { alt[out.lastIndex] = it } }
                 else deposits += lineTotal
                 continue
             }
             // Quantity row on its own: belongs to the product above (common), or the one below.
             val last = out.lastOrNull()
             if (last != null && pendingQty == null && (last.qty == 1)) {
-                out[out.lastIndex] = last.copy(qty = packs, price = lineTotal, unitPrice = r2(lineTotal / packs), weighed = weighed)
+                out[out.lastIndex] = last.copy(qty = packs, price = lineTotal, unitPrice = r2(lineTotal / packs), weighed = weighed, perKg = perKg)
                 other?.let { alt[out.lastIndex] = it }
             }
             else pendingQty = packs to lineTotal
@@ -315,10 +330,11 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
         out += ReceiptLine(name, packs, lineTotal, r2(lineTotal / packs))
     }
     // What was paid: the amount printed most often on the TOTAL and card rows (a misread copy loses to the
-    // others; the VAT table's smaller TOTAL loses too), preferring one the lines add up to; on a tie, the first.
+    // others; the VAT table's smaller TOTAL loses too), preferring one the lines add up to; on a tie, the one
+    // "a pagar" (Pingo Doce prints a TOTAL before its discounts too), then the first.
     val lineSum = out.sumOf { it.price } + deposits
     total = paid.distinct().maxByOrNull { c ->
-        paid.count { kotlin.math.abs(it - c) < 0.005 } + (if (kotlin.math.abs(lineSum - c) <= 0.015) 2 else 0) - paid.indexOf(c) * 0.001
+        paid.count { kotlin.math.abs(it - c) < 0.005 } + (if (kotlin.math.abs(lineSum - c) <= 0.015) 2 else 0) + (if (c == toPay) 0.5 else 0.0) - paid.indexOf(c) * 0.001
     }
     // The receipt checks itself: if the printed prices add up to its total only with the discounts left in,
     // those rows were for information and the printed prices are what was paid.

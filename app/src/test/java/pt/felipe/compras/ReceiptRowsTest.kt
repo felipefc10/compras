@@ -4,13 +4,21 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import pt.felipe.compras.data.Item
+import pt.felipe.compras.data.MarketEntry
+import pt.felipe.compras.data.Product
+import pt.felipe.compras.data.entryFrom
 import pt.felipe.compras.data.nameKey
+import pt.felipe.compras.data.toMap
 import pt.felipe.compras.logic.Match
 import pt.felipe.compras.logic.ReceiptPiece
 import pt.felipe.compras.logic.addsUp
+import pt.felipe.compras.logic.bestMarket
 import pt.felipe.compras.logic.matchReceipt
 import pt.felipe.compras.logic.parseReceipt
 import pt.felipe.compras.logic.receiptRows
+import pt.felipe.compras.logic.secondReadingWins
+import pt.felipe.compras.logic.sizeText
+import pt.felipe.compras.logic.withSize
 
 /** Receipt layouts and photos, with made-up products. */
 class ReceiptRowsTest {
@@ -116,5 +124,42 @@ class ReceiptRowsTest {
     @Test fun `a promotion about a purchase does not end the receipt`() {
         val r = parseReceipt(listOf("CONTINENTE", "(C) SACO COMPRA  0,10", "Compra 5,00 EUR para ganhar", "(C) ARROZ  1,00", "TOTAL A PAGAR  1,10"))
         assertEquals(2, r.lines.size); assertEquals(1.10, r.total!!, 0.001)
+    }
+
+    @Test fun `the total to pay wins over the total before discounts, and a damaged line total is worked out`() {
+        val r = parseReceipt(listOf("PINGO DOCE", "E BOLACHA PD 500G  2,49", "E AZEITONA PD 165G  2 X 1,29  58", "E SUMO PD 1L  5,00", "Poupanca Imediata  (1,00)", "TOTAL  10,07", "TOTAL A PAGAR  9,07", "COMPRA 9,07e"))
+        assertEquals(9.07, r.total!!, 0.001)
+        assertEquals(listOf(2.49, 2.58, 4.00), r.lines.map { it.price }); assertEquals(2, r.lines[1].qty)
+        assertTrue(addsUp(r))
+        val noPrice = parseReceipt(listOf("PINGO DOCE", "E BOLACHA PD 500G", "E AZEITONA PD 165G  2 X 1,29  2,58", "E SUMO PD 1L  4,00", "TOTAL  10,07", "TOTAL A PAGAR  9,07"))
+        assertEquals("the price the camera missed comes from what was paid", 2.49, noPrice.lines.last().price, 0.001)
+    }
+
+    @Test fun `mercadona unit price glued to the name, and a size in the name of a single pack`() {
+        val r = parseReceipt(listOf("MERCADONA", "Descrição  P. Unit  Valor", "4 Q. FATIADO1,95  7,80 B", "1 AZEITE GARRAFA 0,75  13,60 B", "24 0VOS  2,00  48,00 B", "TOTAL  69,40"))
+        assertEquals(listOf("Q. FATIADO", "AZEITE GARRAFA 0,75", "OVOS"), r.lines.map { it.text })
+        assertEquals(listOf(1.95, 13.60, 2.00), r.lines.map { it.unitPrice }); assertEquals(0, r.doubts)
+    }
+
+    @Test fun `a second reading only wins when it is better`() {
+        val good = parseReceipt(mercadona); val none = parseReceipt(emptyList())
+        val some = parseReceipt(mercadona.take(5)) // no total: doesn't add up
+        assertEquals(false, secondReadingWins(some, none)); assertEquals(true, secondReadingWins(none, some))
+        assertEquals(true, secondReadingWins(some, good)); assertEquals(false, secondReadingWins(good, some))
+        assertEquals(false, secondReadingWins(good, good))
+        assertEquals("more products, one doubtful, beat a few sure ones", false, secondReadingWins(some.copy(doubts = 1), parseReceipt(mercadona.take(3))))
+    }
+
+    @Test fun `a typed price with its weight is compared by kilo`() {
+        fun pick(price: Double, perKg: Double) = MarketEntry(picks = listOf(Product("p", "Queijo", price = price, unitPrice = perKg, unit = "kg")))
+        fun item(e: MarketEntry) = Item("i", "Queijo", "queijo", markets = listOf("mercadona", "auchan"), products = mapOf("mercadona" to e, "auchan" to pick(3.19, 15.95)))
+        val typed = MarketEntry(manual = 4.05)
+        assertEquals("no weight: the shelf price decides", "auchan", bestMarket(item(typed))!!.first)
+        assertEquals("mercadona", bestMarket(item(withSize(typed, "300 g")))!!.first)
+        assertEquals("mercadona", bestMarket(item(withSize(typed, "13,50 €/kg")))!!.first)
+        assertEquals("auchan", bestMarket(item(withSize(typed, "17,60")))!!.first)
+        assertEquals("17,60 €/kg", sizeText(withSize(typed, "17,6"))); assertEquals("", sizeText(withSize(typed, "  ")))
+        val e = withSize(typed, "300 g"); assertEquals(e, entryFrom(e.toMap()))
+        assertEquals("the €/kg of goods sold by weight is kept", 2.00, parseReceipt(mercadona).lines.last().perKg!!, 0.001)
     }
 }

@@ -730,12 +730,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         setEntry(item, marketId, cur.copy(manual = value))
     }
 
+    /** The pack size or €/kg of a typed price (see [pt.felipe.compras.logic.withSize]). */
+    fun setManualSize(item: Item, marketId: String, typed: String) =
+        setEntry(item, marketId, pt.felipe.compras.logic.withSize(item.products[marketId] ?: MarketEntry(), typed))
+
     fun savePick(item: Item, market: Market, mode: Mode, picks: List<Product>, term: String, filter: String, best: Product?) {
         val cur = item.products[market.id]
         val entry = if (mode == Mode.CHEAPEST)
-            MarketEntry(Mode.CHEAPEST, term = term.trim(), filter = filter.trim(), best = best, manual = cur?.manual, checkedAt = System.currentTimeMillis())
+            MarketEntry(Mode.CHEAPEST, term = term.trim(), filter = filter.trim(), best = best, manual = cur?.manual, size = cur?.size.orEmpty(), unitPrice = cur?.unitPrice, unit = cur?.unit, checkedAt = System.currentTimeMillis())
         else // checkedAt = 0: refresh right away, which also records each product's barcode
-            MarketEntry(Mode.PICK, picks = picks.map { it.copy(qty = packQty(it)) }, manual = cur?.manual, checkedAt = 0)
+            MarketEntry(Mode.PICK, picks = picks.map { it.copy(qty = packQty(it)) }, manual = cur?.manual, size = cur?.size.orEmpty(), unitPrice = cur?.unitPrice, unit = cur?.unit, checkedAt = 0)
         val products = item.products + (market.id to entry)
         val markets = if (market.id in item.markets) item.markets else item.markets + market.id
         patch(item.id, mapOf("products" to products.mapValues { it.value.toMap() }, "markets" to markets))
@@ -809,7 +813,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** One receipt line the user confirmed: which item, how many packs, and what the line cost in all. */
-    data class ReceiptApply(val text: String, val itemId: String, val qty: Int, val total: Double, val weighed: Boolean = false) {
+    data class ReceiptApply(val text: String, val itemId: String, val qty: Int, val total: Double, val weighed: Boolean = false, val perKg: Double? = null) {
         val unitPrice get() = total / qty.coerceAtLeast(1)
     }
 
@@ -848,6 +852,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     f["products"] = (item.products + (marketId to cur.copy(manual = packPrice))).mapValues { it.value.toMap() }
                     if (marketId !in item.markets) f["markets"] = item.markets + marketId
                 }
+            }
+            // Sold by weight where prices can't be fetched: the €/kg on the receipt is its price, as stores list it.
+            val kilo = rs.takeIf { l -> l.all { it.weighed } }?.map { it.perKg }?.distinct()?.singleOrNull()
+            if (marketId != null && kilo != null && marketId !in Stores.ONLINE) {
+                val cur = item.products[marketId] ?: MarketEntry()
+                f["products"] = (item.products + (marketId to cur.copy(manual = kilo, size = "", unitPrice = kilo, unit = "kg"))).mapValues { it.value.toMap() }
+                if (marketId !in item.markets) f["markets"] = item.markets + marketId
             }
             iid to f
         }
