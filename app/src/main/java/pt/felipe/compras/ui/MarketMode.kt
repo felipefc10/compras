@@ -203,7 +203,9 @@ fun MarketMode(vm: AppViewModel, items: List<Item>, market: Market, onClose: () 
             val receipt: @Composable (Modifier) -> Unit = { m ->
                 Receipt(
                     m, market, cart, missing, unlinked, total.sum, total.missing, wide,
-                    hidden = groups.hidden, onQty = { it, n -> vm.setCartQty(it, n) }, onTyping = { typing = it },
+                    hidden = groups.hidden,
+                    // Taken out on its row: the bar over the camera doesn't go on naming it.
+                    onQty = { it, n -> vm.setCartQty(it, n); if (n < 1 && (flash as? Flash.Added)?.id == it.id) flash = null }, onTyping = { typing = it },
                     onTick = { take(it) },
                     onPrice = { pricing = it.id },
                     onLink = { linking = it },
