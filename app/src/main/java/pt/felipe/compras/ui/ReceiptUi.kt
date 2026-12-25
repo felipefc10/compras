@@ -22,10 +22,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PhotoCamera
@@ -33,15 +36,18 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Store
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,14 +58,20 @@ import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,16 +79,27 @@ import androidx.core.content.FileProvider
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers.Default
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import pt.felipe.compras.data.Item
 import pt.felipe.compras.data.Market
+import pt.felipe.compras.data.Photos
 import pt.felipe.compras.data.nameKey
 import pt.felipe.compras.logic.Match
 import pt.felipe.compras.logic.Receipt
+import pt.felipe.compras.logic.ReceiptPiece
+import pt.felipe.compras.logic.addsUp
 import pt.felipe.compras.logic.eur
 import pt.felipe.compras.logic.matchReceipt
 import pt.felipe.compras.logic.parseReceipt
+import pt.felipe.compras.logic.receiptRows
+import pt.felipe.compras.logic.secondReadingWins
 import java.io.File
 
 /**
@@ -85,62 +108,34 @@ import java.io.File
  * it is read again in high contrast (faded print darkened, logos behind the text whitened) and the better read wins.
  */
 suspend fun ocrRows(ctx: Context, uri: Uri): List<String> {
-    val Default = kotlinx.coroutines.Dispatchers.Default
-    val bmp = kotlinx.coroutines.withContext(Default) { pt.felipe.compras.data.Photos.upright(ctx, uri, 3200) }
-        ?: return ocrRows(kotlinx.coroutines.withContext(Default) { InputImage.fromFilePath(ctx, uri) })
+    val bmp = withContext(Default) { Photos.upright(ctx, uri, 3200) }
+        ?: return ocrRows(withContext(Default) { InputImage.fromFilePath(ctx, uri) })
     try {
-        val first = ocrRows(InputImage.fromBitmap(bmp, 0))
-        val r1 = parseReceipt(first)
-        if (addsUp(r1)) return first
-        val sharp = kotlinx.coroutines.withContext(Default) { pt.felipe.compras.data.Photos.contrast(bmp) }
+        val pieces = ocrPieces(InputImage.fromBitmap(bmp, 0))
+        val (first, r1) = withContext(Default) { receiptRows(pieces).let { it to parseReceipt(it) } }
+        if (addsUp(r1) && r1.doubts == 0) return first
+        val sharp = withContext(Default) { Photos.contrast(bmp, pieces.map { it.corners }) }
         val second = try { ocrRows(InputImage.fromBitmap(sharp, 0)) } finally { sharp.recycle() }
-        val r2 = parseReceipt(second)
-        return when {
-            addsUp(r2) -> second
-            r2.lines.size > r1.lines.size -> second
-            else -> first
-        }
+        val r2 = withContext(Default) { parseReceipt(second) }
+        return if (secondReadingWins(r1, r2)) second else first
     } finally { bmp.recycle() }
 }
 
-/** The read lines add up to what the receipt says was due. */
-private fun addsUp(r: Receipt): Boolean {
-    val due = r.subtotal ?: r.total ?: return false
-    return r.lines.isNotEmpty() && kotlin.math.abs(r.lines.sumOf { it.price } - due) <= 0.02
+suspend fun ocrRows(image: InputImage): List<String> {
+    val pieces = ocrPieces(image)
+    return withContext(Default) { receiptRows(pieces) }
 }
 
-suspend fun ocrRows(image: InputImage): List<String> {
-    val text = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image).await()
-    // Description and price are often separate blocks: regroup ML Kit's lines into printed rows. Rows run along
-    // the text's own slant (a photo taken sideways or at an angle), so positions are measured along that slant.
-    val lines = text.textBlocks.flatMap { it.lines }.mapNotNull { l ->
+private suspend fun ocrPieces(image: InputImage): List<ReceiptPiece> {
+    // Cancelling waits for the reader to finish: the photo must not be freed while it is being read.
+    val text = withContext(NonCancellable) {
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image).await()
+    }
+    return text.textBlocks.flatMap { it.lines }.mapNotNull { l ->
         val c = l.cornerPoints?.takeIf { it.size == 4 } ?: return@mapNotNull null
-        Triple(l, c, l.angle)
+        ReceiptPiece(l.text, c.flatMap { listOf(it.x.toDouble(), it.y.toDouble()) })
     }
-    if (lines.isEmpty()) return emptyList()
-    val angle = lines.map { it.third }.sorted()[lines.size / 2]
-    val rad = Math.toRadians(angle.toDouble())
-    val cos = kotlin.math.cos(rad)
-    val sin = kotlin.math.sin(rad)
-    class Placed(val text: String, val cx: Double, val cy: Double, val x: Double, val y: Double, val h: Double, val sin: Double, val cos: Double)
-    val placed = lines.map { (l, c, a) ->
-        val cx = c.sumOf { it.x }.toDouble() / 4
-        val cy = c.sumOf { it.y }.toDouble() / 4
-        // Corner 0 is the line's top-left and 3 its bottom-left, in the text's own direction.
-        val h = kotlin.math.hypot((c[3].x - c[0].x).toDouble(), (c[3].y - c[0].y).toDouble())
-        val r = Math.toRadians(a.toDouble())
-        Placed(l.text, cx, cy, cx * cos + cy * sin, -cx * sin + cy * cos, h, kotlin.math.sin(r), kotlin.math.cos(r))
-    }
-    val h = placed.map { it.h }.sorted()[placed.size / 2].coerceAtLeast(8.0)
-    // A photo in perspective slants differently across the paper, so a price is matched to the row whose first
-    // line, followed along its own slant, passes through it. Lines are taken left to right: names start rows.
-    val rows = mutableListOf<MutableList<Placed>>()
-    for (l in placed.sortedBy { it.x }) {
-        val best = rows.minByOrNull { r -> val a = r.first(); kotlin.math.abs(-(l.cx - a.cx) * a.sin + (l.cy - a.cy) * a.cos) }
-        val off = best?.first()?.let { a -> kotlin.math.abs(-(l.cx - a.cx) * a.sin + (l.cy - a.cy) * a.cos) }
-        if (best != null && off!! < h * 0.5 && best.none { kotlin.math.abs(it.x - l.x) < h }) best += l else rows += mutableListOf(l)
-    }
-    return rows.sortedBy { it.first().y }.map { r -> r.sortedBy { it.x }.joinToString("  ") { it.text } }}
+}
 
 /**
  * The printed rows of an invoice PDF (Pingo Doce, Intermarché, Continente…): its text when the PDF carries
@@ -212,29 +207,67 @@ fun rememberReceiptInput(onText: (List<String>, Uri) -> Unit, onPdf: (List<Strin
     val scope = rememberCoroutineScope()
     val photo = remember { File(ctx.cacheDir, "receipts").apply { mkdirs() }.let { File(it, "talao.jpg") } }
     val photoUri = remember { FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", photo) }
-    fun read(uri: Uri) = scope.launch {
+    // Reading takes a few seconds: shown until it ends, and "Cancelar" stops it.
+    var reading by remember { mutableStateOf<Job?>(null) }
+    reading?.let { ReadingDialog(onCancel = { it.cancel(); reading = null }) }
+    fun busy(work: suspend () -> Unit) {
+        val job = scope.launch(start = CoroutineStart.LAZY) { work() }
+        reading = job
+        job.invokeOnCompletion { scope.launch { if (reading === job) reading = null } }
+        job.start()
+    }
+    fun read(uri: Uri) = busy {
         runCatching { ocrRows(ctx, uri) }.onSuccess { if (it.isEmpty()) onError("Não se leu texto. Tenta uma foto mais nítida e direita.") else onText(it, uri) }
             .onFailure { if (it !is kotlinx.coroutines.CancellationException) onError("Não foi possível ler a imagem.") }
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) read(photoUri) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) read(uri) }
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
+        if (uri != null) busy {
             runCatching {
                 val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }
                 require(bytes.size < 15_000_000) { "too big" }
                 bytes to pdfRows(ctx, bytes)
             }.onSuccess { (bytes, rows) -> if (rows.isEmpty()) onError("Este PDF não tem texto que se consiga ler.") else onPdf(rows, bytes) }
-                .onFailure { onError("Não foi possível abrir o PDF.") }
+                .onFailure { if (it !is kotlinx.coroutines.CancellationException) onError("Não foi possível abrir o PDF.") }
         }
     }
     return remember { ReceiptInput({ camera.launch(photoUri) }, { picker.launch("image/*") }, { pdfPicker.launch(arrayOf("application/pdf")) }) }
 }
 
+/** Shown while a receipt is being read. */
+@Composable
+fun ReadingDialog(onCancel: (() -> Unit)?) {
+    val p = LocalPalette.current
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text("A ler o talão…") },
+        text = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                CircularProgressIndicator(color = p.act)
+                Text("Demora alguns segundos.", color = p.muted)
+            }
+        },
+        confirmButton = { if (onCancel != null) TextButton(onClick = onCancel) { Text("Cancelar") } },
+    )
+}
+
 /** One receipt line under review. */
-private class Row(val text: String, itemId: String?, qty: Int, val price: Double, val weighed: Boolean, include: Boolean, val how: Match) {
+private class Row(val text: String, itemId: String?, qty: Int, price: Double, val weighed: Boolean, perKg: Double?, include: Boolean, val how: Match) {
     var itemId by mutableStateOf(itemId)
-    var qty by mutableStateOf(qty)
+    /** What the line cost in all. */
+    var price by mutableStateOf(price)
+        private set
+    private var packs by mutableStateOf(qty)
+    private var typed: Double? = null // the price per pack you typed: it holds when the packs change, else the total does
+    var qty: Int
+        get() = packs
+        set(n) { packs = n; typed?.let { price = Math.round(it * n * 100) / 100.0 } }
+    val each get() = price / packs.coerceAtLeast(1)
+    /** The price per kilo of a loose product, until you correct its price: then the receipt's was read wrong. */
+    var perKg = perKg
+        private set
+    fun typeEach(v: Double) { typed = v; qty = packs; perKg = null }
     var include by mutableStateOf(include)
 }
 
@@ -244,19 +277,36 @@ private class Row(val text: String, itemId: String?, qty: Int, val price: Double
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, markets: List<Market>, onClose: (applied: List<AppViewModel.ReceiptApply>) -> Unit) {
+fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, markets: List<Market>, onRetry: () -> Unit, onClose: (applied: List<AppViewModel.ReceiptApply>) -> Unit) {
     val p = LocalPalette.current
     val rows = remember(receipt) {
         val open = pt.felipe.compras.logic.openPurchases(items, System.currentTimeMillis())
-        matchReceipt(receipt, items, open).map { m -> Row(m.line.text, m.item?.id, m.line.qty, m.line.price, m.line.weighed, m.tick, m.how) }.toMutableStateList()
+        matchReceipt(receipt, items, open).map { m -> Row(m.line.text, m.item?.id, m.line.qty, m.line.price, m.line.weighed, m.line.perKg, m.tick, m.how) }.toMutableStateList()
     }
     var market by remember { mutableStateOf(markets.firstOrNull { it.id == receipt.store }) }
     var choosing by remember { mutableStateOf<Int?>(null) }
+    var pricing by remember { mutableStateOf<Int?>(null) }
     var pickMarket by remember { mutableStateOf(false) }
     val byId = items.associateBy { it.id }
-    fun touch() {}
+    // Corrections are only kept by "Aplicar": leaving after making some asks first.
+    var touched by remember(receipt) { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf(false) }
+    fun touch() { touched = true }
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = {
+        if (it == SheetValue.Hidden && touched) { leaving = true; false } else true
+    })
+    val scope = rememberCoroutineScope()
+    // The back button has already slid the sheet away when it asks: bring it back.
+    fun stay() { leaving = false; scope.launch { sheet.show() } }
+    if (leaving) AlertDialog(
+        onDismissRequest = { stay() },
+        title = { Text("Sair sem aplicar?") },
+        text = { Text("As correções que fizeste neste talão perdem-se.") },
+        confirmButton = { TextButton(onClick = { leaving = false; onClose(emptyList()) }) { Text("Sair") } },
+        dismissButton = { TextButton(onClick = { stay() }) { Text("Continuar") } },
+    )
 
-    ModalBottomSheet(onDismissRequest = { onClose(emptyList()) }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
+    ModalBottomSheet(onDismissRequest = { if (touched) leaving = true else onClose(emptyList()) }, sheetState = sheet, containerColor = p.surface) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.94f).navigationBarsPadding()) {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Text("TALÃO", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = p.ink)
@@ -270,8 +320,14 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
                 val unknown = rows.count { it.itemId == null && it.include }
                 Text(
                     if (rows.isEmpty()) "Não se encontraram produtos. Tenta outra foto, com o talão inteiro e direito."
-                    else "Confirma os itens. Toca num item para mudar. “Parece” = adivinhado pelo nome." + if (unknown > 0) " $unknown por escolher." else "",
+                    else "Confirma os itens. Toca no item, na quantidade ou no preço para mudar. “Parece” = adivinhado pelo nome." + if (unknown > 0) " $unknown por escolher." else "",
                     color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+                )
+                // Something was misread: say so before wrong prices and packs go into the list.
+                if (rows.isNotEmpty() && (receipt.doubts > 0 || !addsUp(receipt))) Text(
+                    if (addsUp(receipt)) "Houve linhas difíceis de ler. Confere quantidades e preços."
+                    else "A leitura não bate certo com o talão. Confere quantidades e preços, ou tira outra foto.",
+                    color = p.warn, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp),
                 )
             }
             LazyColumn(Modifier.weight(1f)) {
@@ -304,7 +360,14 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
                         Text("${r.qty}×", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = p.ink,
                             modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { counting = true }.padding(horizontal = 6.dp, vertical = 12.dp)
                                 .semantics { contentDescription = "Quantidade ${r.qty}, tocar para mudar" })
-                        Text(eur(r.price), fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = p.ink, modifier = Modifier.width(78.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            modifier = Modifier.widthIn(min = 78.dp).clip(RoundedCornerShape(6.dp)).clickable { pricing = i }.padding(vertical = 8.dp)
+                                .semantics { contentDescription = "Preço ${eur(r.each)}, tocar para mudar" },
+                        ) {
+                            Text(eur(r.price), fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = p.ink, maxLines = 1)
+                            if (r.qty > 1) Text("${eur(r.each)} cada", color = p.muted, fontSize = 12.sp, maxLines = 1)
+                        }
                     }
                     HorizontalDivider(color = p.line)
                 }
@@ -313,20 +376,27 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
             val shop = market
             PrimaryButton(
                 when {
+                    rows.isEmpty() -> "Tentar outra vez"
                     ready.isEmpty() -> "Nada para aplicar"
                     shop == null -> "Escolhe a loja"
                     else -> "Aplicar ${ready.size} ${if (ready.size == 1) "linha" else "linhas"}"
                 },
-                enabled = ready.isNotEmpty() && shop != null, modifier = Modifier.fillMaxWidth().padding(16.dp),
+                enabled = rows.isEmpty() || ready.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(16.dp),
             ) {
+                if (rows.isEmpty()) { onRetry(); return@PrimaryButton }
+                if (shop == null) { pickMarket = true; return@PrimaryButton }
                 // The price per pack changes with the packs: the line total doesn't.
-                val applied = ready.map { AppViewModel.ReceiptApply(it.text, it.itemId!!, it.qty, it.price, it.weighed) }
-                vm.applyReceipt(shop?.id, applied, pt.felipe.compras.logic.receiptKey(receipt), partial = ready.size < rows.size)
+                val applied = ready.map { AppViewModel.ReceiptApply(it.text, it.itemId!!, it.qty, it.price, it.weighed, it.perKg) }
+                vm.applyReceipt(shop.id, applied, pt.felipe.compras.logic.receiptKey(receipt), partial = ready.size < rows.size)
                 onClose(applied)
             }
         }
     }
 
+    pricing?.let { i ->
+        val r = rows[i]
+        EachPriceDialog(r.itemId?.let(byId::get)?.name ?: r.text, r.each, r.qty, r.weighed, onDismiss = { pricing = null }) { r.typeEach(it); pricing = null; touch() }
+    }
     choosing?.let { i ->
         ChooseItemDialog(rows[i].text, items, onCreate = vm::createFromReceipt, onDismiss = { choosing = null }) { picked ->
             when (picked) {
@@ -340,9 +410,39 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
         onDismissRequest = { pickMarket = false },
         title = { Text("De que loja é o talão?") },
         text = {
-            Column { for (m in markets) Text(m.name, color = p.ink, modifier = Modifier.fillMaxWidth().clickable { market = m; pickMarket = false }.padding(vertical = 12.dp)) }
+            Column { for (m in markets) Text(m.name, color = p.ink, modifier = Modifier.fillMaxWidth().clickable { market = m; pickMarket = false; touch() }.padding(vertical = 12.dp)) }
         },
         confirmButton = { TextButton(onClick = { pickMarket = false }) { Text("Fechar") } },
+    )
+}
+
+/** Correct the price of one pack; the line's total follows. */
+@Composable
+private fun EachPriceDialog(name: String, current: Double, packs: Int, weighed: Boolean, onDismiss: () -> Unit, onSave: (Double) -> Unit) {
+    val p = LocalPalette.current
+    // Starts with the old price selected, so typing replaces it.
+    val start = String.format(java.util.Locale.forLanguageTag("pt-PT"), "%.2f", current)
+    var field by remember { mutableStateOf(TextFieldValue(start, TextRange(0, start.length))) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(100); runCatching { focus.requestFocus() } }
+    val value = field.text.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 && it < 10_000 }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (weighed) "Quanto custou?" else "Preço de cada embalagem") },
+        text = {
+            Column {
+                Text(name, color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
+                OutlinedTextField(
+                    field, { v -> field = v.copy(text = v.text.filter { it.isDigit() || it == ',' || it == '.' }.take(8)) }, singleLine = true, colors = fieldColors(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { value?.let(onSave) }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Preço" },
+                )
+                if (packs > 1 && value != null) Text("$packs × ${eur(value)} = ${eur(value * packs)}", color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { value?.let(onSave) }, enabled = value != null) { Text("Guardar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }
 

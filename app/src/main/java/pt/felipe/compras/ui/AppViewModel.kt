@@ -35,10 +35,13 @@ import pt.felipe.compras.logic.isLow
 import pt.felipe.compras.logic.plannedQty
 import pt.felipe.compras.logic.restock
 import pt.felipe.compras.logic.needsRefresh
+import pt.felipe.compras.logic.loosePriced
+import pt.felipe.compras.logic.packPriced
 import pt.felipe.compras.logic.packQty
 import pt.felipe.compras.logic.productAt
 import pt.felipe.compras.logic.productByNames
 import pt.felipe.compras.logic.refreshEntry
+import pt.felipe.compras.logic.withSize
 import pt.felipe.compras.stores.StoreApi
 import pt.felipe.compras.stores.Stores
 import pt.felipe.compras.data.toMaps
@@ -790,15 +793,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setManual(item: Item, marketId: String, value: Double?) {
         val cur = item.products[marketId] ?: MarketEntry()
-        setEntry(item, marketId, cur.copy(manual = value))
+        setEntry(item, marketId, packPriced(cur, value))
     }
+
+    /** The pack size or €/kg of a typed price (see [withSize]). */
+    fun setManualSize(item: Item, marketId: String, typed: String) =
+        setEntry(item, marketId, withSize(item.products[marketId] ?: MarketEntry(), typed))
 
     fun savePick(item: Item, market: Market, mode: Mode, picks: List<Product>, term: String, filter: String, best: Product?) {
         val cur = item.products[market.id]
         val entry = if (mode == Mode.CHEAPEST)
-            MarketEntry(Mode.CHEAPEST, term = term.trim(), filter = filter.trim(), best = best, manual = cur?.manual, checkedAt = System.currentTimeMillis())
+            MarketEntry(Mode.CHEAPEST, term = term.trim(), filter = filter.trim(), best = best, manual = cur?.manual, size = cur?.size.orEmpty(), checkedAt = System.currentTimeMillis())
         else // checkedAt = 0: refresh right away, which also records each product's barcode
-            MarketEntry(Mode.PICK, picks = picks.map { it.copy(qty = packQty(it)) }, manual = cur?.manual, checkedAt = 0)
+            MarketEntry(Mode.PICK, picks = picks.map { it.copy(qty = packQty(it)) }, manual = cur?.manual, size = cur?.size.orEmpty(), checkedAt = 0)
         val products = item.products + (market.id to entry)
         patch(item.id, mapOf("products" to products.mapValues { it.value.toMap() }, "markets" to pt.felipe.compras.logic.marketsWith(item, listOf(market.id))))
     }
@@ -811,7 +818,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun savePriceAt(itemId: String, marketId: String, price: Double, product: Product? = null) {
         val item = item(itemId) ?: return
         val cur = item.products[marketId] ?: MarketEntry()
-        val entry = if (product == null) cur.copy(manual = price)
+        val entry = if (product == null) packPriced(cur, price)
         else {
             val p = product.copy(price = product.price ?: price, available = true)
             cur.copy(mode = Mode.PICK, picks = cur.picks.filter { it.id != p.id && (p.ean.isBlank() || it.ean != p.ean) } + p, checkedAt = System.currentTimeMillis())
@@ -871,7 +878,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** One receipt line the user confirmed: which item, how many packs, and what the line cost in all. */
-    data class ReceiptApply(val text: String, val itemId: String, val qty: Int, val total: Double, val weighed: Boolean = false) {
+    data class ReceiptApply(val text: String, val itemId: String, val qty: Int, val total: Double, val weighed: Boolean = false, val perKg: Double? = null) {
         val unitPrice get() = total / qty.coerceAtLeast(1)
     }
 
@@ -904,12 +911,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (marketId != null && packPrice != null) {
                 val h = pt.felipe.compras.logic.withPrice(item.history, marketId, packPrice, now)
                 f["history"] = h.map { mapOf("m" to it.market, "t" to it.at, "p" to it.price) }
-                // Where prices can't be fetched, the receipt is the price.
-                if (marketId !in Stores.ONLINE) {
-                    val cur = item.products[marketId] ?: MarketEntry()
-                    f["products"] = (item.products + (marketId to cur.copy(manual = packPrice))).mapValues { it.value.toMap() }
-                    f["markets"] = pt.felipe.compras.logic.marketsWith(item, listOf(marketId))
-                }
+            }
+            // Where prices can't be fetched, the receipt is the price: of a pack, or of a loose bag with its weight.
+            val kilo = rs.takeIf { l -> l.all { it.weighed } }?.map { it.perKg }?.distinct()?.singleOrNull()
+            if (marketId != null && (packPrice != null || kilo != null) && marketId !in Stores.ONLINE) {
+                val cur = item.products[marketId] ?: MarketEntry()
+                val entry = if (kilo != null) loosePriced(cur, paid, kilo) else packPriced(cur, packPrice)
+                f["products"] = (item.products + (marketId to entry)).mapValues { it.value.toMap() }
+                f["markets"] = pt.felipe.compras.logic.marketsWith(item, listOf(marketId))
             }
             iid to f
         }

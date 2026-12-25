@@ -23,6 +23,8 @@ data class Price(
     val promo: Boolean = false,
     val manual: Boolean = false,
     val market: String? = null,
+    /** Pack size of a typed or receipt price ("200 g"), when known. */
+    val size: String = "",
 )
 
 /** Best price for an item at one market. A chosen product wins over a typed price. */
@@ -36,7 +38,7 @@ fun priceAt(item: Item, marketId: String): Price? {
         val best = candidates.minBy { it.price!! }
         return Price(best.price!!, best.unitPrice, best.unit, best, best.promo)
     }
-    return e.manual?.let { Price(it, manual = true) }
+    return e.manual?.let { Price(it, manual = true, size = e.size) }
 }
 
 /** A price per kg, L or unit ([unit] is "kg", "L" or "un"), so different pack sizes can be compared. */
@@ -66,7 +68,34 @@ fun perUnit(price: Double, unitPrice: Double?, unit: String?, size: String = "",
     }
 }
 
-fun perUnit(p: Price): PerUnit? = perUnit(p.price, p.unitPrice, p.unit, p.product?.size.orEmpty(), p.product?.name.orEmpty())
+fun perUnit(p: Price): PerUnit? = perUnit(p.price, p.unitPrice, p.unit, p.product?.size ?: p.size, p.product?.name.orEmpty())
+
+private const val LOOSE = " (a peso)"
+
+/** A new price for a pack: the weight of the last loose bag says nothing about it. */
+fun packPriced(e: MarketEntry, price: Double?): MarketEntry = e.copy(manual = price, size = if (e.size.endsWith(LOOSE)) "" else e.size)
+
+/** A loose bag that cost [price] at [perKg]: its weight keeps the price per kilo. */
+fun loosePriced(e: MarketEntry, price: Double, perKg: Double): MarketEntry =
+    e.copy(manual = price, size = amount(price / perKg * 1000) + " g" + LOOSE)
+
+/** What a typed price buys: "200 g" is the pack's size, "17,60" the price per kilo on the label, which tells the size. */
+fun withSize(e: MarketEntry, typed: String): MarketEntry {
+    val label = Regex("""(?i)^€?\s*(\d+(?:[.,]\d+)?)\s*€?\s*(?:/\s*(kg|l|un))?$""").find(typed.trim())
+    val per = label?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it > 0 }
+    val size = when {
+        per != null && e.manual != null -> {
+            val n = e.manual / per
+            when (label.groupValues[2].lowercase()) { "un" -> amount(n) + " un"; "l" -> amount(n * 1000) + " ml"; else -> amount(n * 1000) + " g" }
+        }
+        packSize(typed)?.let { it.first > 0 } == true -> typed.trim()
+        else -> ""
+    }
+    return e.copy(size = size)
+}
+
+private fun amount(n: Double) = (round(n * 10) / 10).toString().removeSuffix(".0").replace('.', ',')
+
 fun perUnit(p: Product): PerUnit? = p.price?.let { perUnit(it, p.unitPrice, p.unit, p.size, p.name) }
 
 /** [index] = the cheapest option; [perUnitWins] = it was picked by €/kg (or L, un) and is not the lowest shelf price. */

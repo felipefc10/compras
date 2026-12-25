@@ -292,6 +292,9 @@ private fun MarketRow(vm: AppViewModel, item: Item, m: Market, onPick: (String) 
                 if (picks.isEmpty() && e?.mode != Mode.CHEAPEST) ManualPrice(e?.manual) { vm.item(item.id)?.let { now -> vm.setManual(now, m.id, it) } }
                 if (picks.isNotEmpty() || e?.mode == Mode.CHEAPEST) TextButton(onClick = { vm.forgetEntry(item, m) }) { Text("Esquecer produto") }
             }
+            // Without it a bigger pack looks dearer than a smaller one.
+            if (picks.isEmpty() && e?.mode == Mode.PICK && e.manual != null)
+                ManualSize(e.size) { vm.item(item.id)?.let { now -> vm.setManualSize(now, m.id, it) } }
             if (e != null && e.checkedAt > 0) Text("Preço verificado ${ago(e.checkedAt)}", fontSize = 12.sp, color = p.muted, modifier = Modifier.padding(top = 6.dp))
         }
     }
@@ -305,6 +308,17 @@ private fun ManualPrice(initial: Double?, onSave: (Double?) -> Unit) {
         v, { v = it.filter { ch -> ch.isDigit() || ch == ',' || ch == '.' } }, singleLine = true,
         placeholder = { Text("Preço €") }, colors = fieldColors(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.width(120.dp),
+    )
+}
+
+/** What the typed price buys: the pack's weight, or the price per kilo on the label. */
+@Composable
+private fun ManualSize(stored: String, onSave: (String) -> Unit) {
+    var v by remember { mutableStateOf(stored) }
+    AutoSave(v, onSave)
+    OutlinedTextField(
+        v, { v = it.take(16) }, singleLine = true, placeholder = { Text("200 g ou €/kg") }, colors = fieldColors(), modifier = Modifier.width(150.dp),
+        supportingText = if (v.isBlank() || stored.isNotBlank()) null else { { Text("Ex.: 200 g ou 16,20 €/kg") } },
     )
 }
 

@@ -157,7 +157,6 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(shared) {
         val s = shared ?: return@LaunchedEffect
-        vm.say("A ler o talão…")
         // Cleared only at the end: clearing it first would change this effect's key and cancel the reading.
         runCatching {
             if (s.isPdf) {
@@ -177,6 +176,7 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
         }.onFailure { if (it !is kotlinx.coroutines.CancellationException) vm.say("Não foi possível ler o ficheiro partilhado.") }
         vm.sharedTaken()
     }
+    if (shared != null) ReadingDialog(onCancel = null)
     var linkQueue by remember { mutableStateOf<List<Triple<String, Int, Boolean>>>(emptyList()) } // barcode, packs, from put-away
     val focusMgr = LocalFocusManager.current
     val keyboardCtl = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -275,7 +275,10 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
         onClose = { storeWeb = false },
     )
     receipt?.let { r ->
-        ReceiptReviewSheet(vm, r, snap.items, markets) { applied ->
+        ReceiptReviewSheet(vm, r, snap.items, markets, onRetry = {
+            vm.archiveReceipt(receiptImage, receiptFrom, receiptRows, r, emptyList(), receiptPdf)
+            receipt = null; receiptSource = true
+        }) { applied ->
             vm.archiveReceipt(receiptImage, receiptFrom, receiptRows, r, applied, receiptPdf)
             receipt = null
         }
