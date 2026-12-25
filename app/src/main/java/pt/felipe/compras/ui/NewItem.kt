@@ -103,6 +103,9 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
     var known by remember { mutableStateOf<Product?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
 
+    /** Another product is chosen than the one in your hand. */
+    fun otherPicked() = (choice as? Choice.Pick)?.let { it.product.id != hand?.id } == true
+
     // Open on the results, not the keyboard: the name is already typed.
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
@@ -116,7 +119,7 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
         loading = true; error = null
         val r = runCatching { vm.stores.search(m.id, name.trim()) }
         (r.exceptionOrNull() as? kotlinx.coroutines.CancellationException)?.let { throw it } // typing again is not an error
-        r.onSuccess { results = it; if ((choice as? Choice.Pick)?.product.let { c -> c != null && c.id != hand?.id }) choice = Choice.NameOnly }
+        r.onSuccess { results = it; if (otherPicked()) choice = Choice.NameOnly }
             .onFailure { error = "Não foi possível pesquisar no ${m.name}." }
         loading = false
     }
@@ -148,8 +151,7 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
     fun confirm() {
         if (name.isBlank()) return
         // Another product chosen after the one in your hand: the code isn't its.
-        val other = hand != null && (choice as? Choice.Pick)?.product.let { it != null && it.id != hand?.id }
-        val ean = if (other) "" else code
+        val ean = if (hand != null && otherPicked()) "" else code
         val id = vm.createItem(
             name = name, category = category, choice = choice, at = searchAt, results = results.orEmpty(),
             qty = qty, onList = !forStock, stock = if (forStock) have else null, min = if (forStock) min else 0, ean = ean,
@@ -170,7 +172,7 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
                     keyboardActions = KeyboardActions(onSearch = { }),
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                 )
-                Box(Modifier.padding(top = 8.dp)) { ScanWide("Tenho o produto na mão: ler código") { scanning = true } }
+                Box(Modifier.padding(top = 8.dp)) { ScanWide { scanning = true } }
                 note?.let { Text(it, color = if (hand != null) p.ok else p.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp)) }
                 // "Emmental Président" when you already have "Queijo emmental": offer to make it another brand of that.
                 val same = remember(name, items) {

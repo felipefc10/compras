@@ -150,7 +150,7 @@ fun ProductPicker(vm: AppViewModel, item: Item, market: Market, onCamera: (Boole
                     else "Todos os dias procura este termo e escolhe o mais barato por kg ou litro.",
                     color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 8.dp),
                 )
-                ScanWide("Tenho o produto na mão: ler código") { camera(true) }
+                ScanWide { camera(true) }
                 note?.let { Text(it, color = if (hand != null) p.ok else p.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp)) }
                 Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(

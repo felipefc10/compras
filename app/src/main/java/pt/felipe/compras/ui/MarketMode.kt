@@ -166,8 +166,7 @@ fun MarketMode(vm: AppViewModel, items: List<Item>, market: Market, onClose: () 
         if (paused || !tally.accept(ean, System.currentTimeMillis())) return
         val hit = findByEan(items, ean, market.id)?.first
         if (hit != null) {
-            val r = vm.pickedUp(hit)
-            flash = Flash.Added(hit.id, hit.name, r.undo)
+            flash = Flash.Added(hit.id, hit.name, vm.pickedUp(hit))
             tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
             view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
             return
@@ -185,7 +184,7 @@ fun MarketMode(vm: AppViewModel, items: List<Item>, market: Market, onClose: () 
         if (item.onList && !item.inCart) {
             flash = Flash.Added(item.id, item.name, undo = { vm.patch(item.id, mapOf("inCart" to false, "cartQty" to item.cartQty, "cartAt" to item.cartAt)) })
             vm.toggleCart(item)
-        } else flash = Flash.Added(item.id, item.name, vm.pickedUp(item).undo)
+        } else flash = Flash.Added(item.id, item.name, vm.pickedUp(item))
     }
 
     Box(Modifier.fillMaxSize().zIndex(10f).background(Color.Black).pointerInput(Unit) { detectTapGestures { } }) {
@@ -309,7 +308,7 @@ private fun CameraArea(
     var torch by remember { mutableStateOf(false) }
     if (typing) TypeCodeDialog(onClose = { typing = false }) { typing = false; onCode(it) }
     Box(modifier.background(Color.Black)) {
-        if (!paused) CameraAccess("ou usa o teclado em cima") {
+        if (!paused && !typing) CameraAccess("ou usa o teclado em cima") {
             CameraPreview(continuous = true, torch = torch, onCode = onCode)
             Box(
                 Modifier.align(Alignment.Center).fillMaxWidth(0.78f).height(110.dp)

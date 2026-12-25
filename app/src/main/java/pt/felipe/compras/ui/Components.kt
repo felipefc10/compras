@@ -221,10 +221,9 @@ fun NumberDialog(title: String, hint: String, current: Int, range: IntRange, onD
     val p = LocalPalette.current
     // Starts with the old number selected, so typing replaces it.
     var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(current.toString(), androidx.compose.ui.text.TextRange(0, current.toString().length))) }
-    val text = field.text
-    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
-    androidx.compose.runtime.LaunchedEffect(Unit) { delay(100); runCatching { focus.requestFocus() } }
-    val value = text.toIntOrNull()?.takeIf { it in range }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(100); runCatching { focus.requestFocus() } }
+    val value = field.text.toIntOrNull()?.takeIf { it in range }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },

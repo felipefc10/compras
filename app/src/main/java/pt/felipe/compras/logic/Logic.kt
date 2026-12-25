@@ -485,13 +485,14 @@ fun marketsWith(item: Item, ids: List<String>): List<String> =
  * called just that first, then names starting with it, then what's on the list and what was bought last.
  */
 fun findItems(items: List<Item>, query: String): List<Item> {
-    val words = nameKey(query).split(" ").filter { it.isNotEmpty() }
+    val key = nameKey(query)
+    val words = key.split(" ").filter { it.isNotEmpty() }
     if (words.isEmpty()) return items
     return items.filter { item ->
         val text = (listOf(item.nameKey) + item.aliases + item.products.values.flatMap { e -> e.picks.map { nameKey(it.name + " " + it.brand) } }).joinToString(" ")
         words.all { it in text }
     }.sortedWith(
-        compareByDescending<Item> { it.nameKey == nameKey(query) }.thenByDescending { it.nameKey.startsWith(nameKey(query)) }
+        compareByDescending<Item> { it.nameKey == key }.thenByDescending { it.nameKey.startsWith(key) }
             .thenByDescending { it.onList }.thenByDescending { it.lastBought },
     )
 }

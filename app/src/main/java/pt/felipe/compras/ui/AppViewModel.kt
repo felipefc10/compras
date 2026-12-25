@@ -280,12 +280,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val justPicked: StateFlow<String?> = _justPicked.asStateFlow()
     fun closePicked() { _justPicked.value = null }
 
-    /** Ticks/unticks. Ticking puts the planned number of packs in the cart. Returns true when the item just went into the cart without a price at the current market. */
-    fun toggleCart(item: Item): Boolean {
+    /** Ticks/unticks. Ticking puts the planned number of packs in the cart. */
+    fun toggleCart(item: Item) {
         patch(item.id, mapOf("inCart" to !item.inCart, "cartAt" to System.currentTimeMillis(), "cartQty" to if (item.inCart) 0 else plannedQty(item)))
         if (!item.inCart) _justPicked.value = item.id else if (_justPicked.value == item.id) _justPicked.value = null
-        val market = _view.value ?: return false
-        return !item.inCart && pt.felipe.compras.logic.priceAt(item, market) == null
     }
 
     /** The stepper asks for one more or one less than the row shows; fast taps on the same row add up. */
@@ -532,7 +530,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun assignAsync(itemId: String, ean: String) = viewModelScope.async { assign(itemId, ean, stores.byBarcode(null, ean)) }
 
     /** Does the work of [assignMarkets] and returns the markets where the product was found. */
-    suspend fun assign(itemId: String, ean: String, known: Product?, except: String? = null): List<Market> {
+    private suspend fun assign(itemId: String, ean: String, known: Product?, except: String? = null): List<Market> {
         val found = findAtStores(ean, known, except)
         // A new item reaches the snapshot a moment after it is saved.
         val item = withTimeoutOrNull(5_000) { _snap.first { s -> s?.items?.any { it.id == itemId } == true } }
@@ -695,7 +693,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Creates an item from the new-item sheet, with the product chosen there (nothing is created before). Returns its id. */
     fun createItem(
         name: String, category: String, choice: Choice, at: Market?, results: List<Product>,
-        qty: Int, onList: Boolean, stock: Int?, min: Int, ean: String = "",
+        qty: Int, onList: Boolean, stock: Int?, min: Int, ean: String,
     ): String {
         val now = System.currentTimeMillis()
         val entry = when (choice) {
@@ -926,7 +924,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     sealed interface ScanResult {
         /** Barcode already linked to an item: it was put in the cart. */
-        data class Matched(val item: Item, val needsPrice: Boolean) : ScanResult
+        data object Matched : ScanResult
         /** Unknown barcode: [product] is what the store or Open Food Facts said it is (null if nobody knows it). */
         data class Unknown(val ean: String, val product: Product?) : ScanResult
     }
@@ -937,31 +935,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // Scanning something already in the cart means one more pack.
             val n = if (item.onList && item.inCart) cartCount(item) + 1 else plannedQty(item)
             patch(item.id, mapOf("onList" to true, "inCart" to true, "cartAt" to System.currentTimeMillis(), "cartQty" to n))
-            val needs = market != null && pt.felipe.compras.logic.priceAt(item, market) == null
             dismissToast() // "A procurar…"
             _justPicked.value = item.id
-            return ScanResult.Matched(item, needs)
+            return ScanResult.Matched
         }
         return ScanResult.Unknown(ean, runCatching { stores.byBarcode(market, ean) }.getOrNull())
     }
 
-    /** What "Modo loja" did with one scan, and how to take it back. */
-    data class PickedUp(val item: Item, val packs: Int, val needsPrice: Boolean, val undo: () -> Unit)
-
     /**
      * "Modo loja": one scan is one pack picked up. The first scan puts 1 in the cart (not the planned number:
-     * the row then shows how many are still missing), each scan after that one more.
+     * the row then shows how many are still missing), each scan after that one more. Returns how to take it back.
      */
-    fun pickedUp(scanned: Item): PickedUp {
+    fun pickedUp(scanned: Item): () -> Unit {
         val item = item(scanned.id) ?: scanned
-        val market = _view.value
         val n = if (item.onList && item.inCart) cartCount(item) + 1 else 1
         patch(item.id, mapOf("onList" to true, "inCart" to true, "cartAt" to System.currentTimeMillis(), "cartQty" to n))
-        val undo = {
-            patch(item.id, mapOf("onList" to item.onList, "inCart" to item.inCart, "cartAt" to item.cartAt, "cartQty" to item.cartQty))
-            Unit
-        }
-        return PickedUp(item, n, market != null && pt.felipe.compras.logic.priceAt(item, market) == null, undo)
+        return { patch(item.id, mapOf("onList" to item.onList, "inCart" to item.inCart, "cartAt" to item.cartAt, "cartQty" to item.cartQty)) }
     }
 
     /** "Modo loja", something without a barcode (fruit, bread) that is on no list yet: a new item, already in the cart. Returns its id. */

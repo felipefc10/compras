@@ -180,7 +180,7 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, hidden: Boole
                     color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 10.dp),
                 )
                 // One barcode fills in every online store at once.
-                ScanWide("Tenho o produto na mão: ler código") { scanning = true }
+                ScanWide { scanning = true }
                 codeNote?.let { Text(it, color = p.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp)) }
                 Spacer(Modifier.height(10.dp))
                 val best = pt.felipe.compras.logic.bestChoice(item)

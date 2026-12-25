@@ -225,7 +225,7 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     picker?.let { (id, mId) ->
         val item = snap.items.firstOrNull { it.id == id }
         val m = markets.firstOrNull { it.id == mId }
-        if (item == null || m == null) picker = null
+        if (item == null || m == null) { picker = null; pickerCamera = false }
         else ProductPicker(vm, item, m, onCamera = { pickerCamera = it }, onClose = { picker = null; pickerCamera = false })
     }
     // When the picker or the item sheet closes, don't let focus (and the keyboard) jump into the item's name field.
@@ -244,7 +244,7 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
         vm.say("A procurar o código $ean…")
         scope.launch {
             when (val r = vm.scan(ean)) {
-                is AppViewModel.ScanResult.Matched -> {} // the bar shows it, with its quantity and price
+                AppViewModel.ScanResult.Matched -> {} // the bar shows it, with its quantity and price
                 is AppViewModel.ScanResult.Unknown -> { vm.dismissToast(); scanned = r }
             }
         }
@@ -379,7 +379,6 @@ private fun ListPane(
     val compare = remember(snap.items, markets) { compareShops(snap.items.filter { it.onList && !it.inCart }, markets.map { it.id }) }
     val cartTotal = remember(groups, market) { cartTotal(groups.cart, market?.id) }
     val signColor by animateColorAsState(market?.let { Color(it.color) } ?: p.ink, label = "sign")
-    val qty: (Item, Int) -> Unit = { it, n -> vm.setCartQty(it, n) }
     val pickedId by vm.justPicked.collectAsState()
     val picked = snap.items.firstOrNull { it.id == pickedId && it.onList && it.inCart }
     var typing by remember { mutableStateOf(false) }
@@ -453,7 +452,7 @@ private fun ListPane(
                             rows.cart.forEachIndexed { i, it ->
                                 key(it.id) {
                                     if (i > 0) HorizontalDivider(color = p.line)
-                                    ItemRow(it, markets, market?.id, done = it.inCart, onToggle = { tick(it) }, onOpen = { onOpen(it.id) }, onQty = { n -> qty(it, n) })
+                                    ItemRow(it, markets, market?.id, done = it.inCart, onToggle = { tick(it) }, onOpen = { onOpen(it.id) }, onQty = { n -> vm.setCartQty(it, n) })
                                 }
                             }
                         }
@@ -464,11 +463,11 @@ private fun ListPane(
         Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
             val ime = WindowInsets.isImeVisible
             // Typing the quantity opens the keyboard too: the bar must not go away with its own question.
-            if (picked != null && (!ime || typing)) PickedBar(picked, market, typing, { typing = it }, onQty = { n -> qty(picked, n) }, onPrice = { onPrice(picked.id) }, onClose = { vm.closePicked() })
+            if (picked != null && (!ime || typing)) PickedBar(picked, market, typing, { typing = it }, onQty = { n -> vm.setCartQty(picked, n) }, onPrice = { onPrice(picked.id) }, onClose = { vm.closePicked() })
             else if (!ime && groups.cart.isNotEmpty() && !cartInView) CartPeek(groups.cart.sumOf { cartCount(it) }, cartTotal.sum) {
                 scope.launch { grid.animateScrollToItem((grid.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) }
             }
-            AddBar(snap.items, markets, Modifier, onScan = onScan, onOpen = onOpen) { text, existing ->
+            AddBar(snap.items, markets, onScan = onScan, onOpen = onOpen) { text, existing ->
                 // Known items come straight back with their brands; a new name opens the new-item sheet.
                 val known = existing ?: snap.items.firstOrNull { it.nameKey == nameKey(text) }
                 if (known != null) vm.add(text, known) else if (text.isNotBlank()) onNew(text, false)
@@ -736,7 +735,7 @@ fun ItemRow(item: Item, markets: List<Market>, view: String?, done: Boolean, onT
 }
 
 @Composable
-private fun AddBar(items: List<Item>, markets: List<Market>, modifier: Modifier, onScan: () -> Unit, onOpen: (String) -> Unit, onAdd: (String, Item?) -> Unit) {
+private fun AddBar(items: List<Item>, markets: List<Market>, onScan: () -> Unit, onOpen: (String) -> Unit, onAdd: (String, Item?) -> Unit) {
     val p = LocalPalette.current
     var text by rememberSaveable { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
@@ -753,7 +752,7 @@ private fun AddBar(items: List<Item>, markets: List<Market>, modifier: Modifier,
     fun submit() { if (text.isNotBlank()) { onAdd(text, null); text = "" } }
 
     Column(
-        modifier.fillMaxWidth()
+        Modifier.fillMaxWidth()
             .background(Brush.verticalGradient(0f to Color.Transparent, 0.3f to p.bg))
             .imePadding()
             .padding(horizontal = 16.dp, vertical = 10.dp),

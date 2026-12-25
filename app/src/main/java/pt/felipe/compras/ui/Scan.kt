@@ -100,7 +100,6 @@ fun PricePrompt(vm: AppViewModel, item: Item, market: Market, onClose: () -> Uni
         Column(Modifier.fillMaxWidth().background(pal.surface, RoundedCornerShape(20.dp)).padding(20.dp).imePadding()) {
             Text("QUANTO CUSTA?", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = pal.ink)
             Text("${item.name} no ${market.name}. Fica guardado para a próxima vez.", color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
-            if (item.onList && item.inCart) LineStepper("Quantos?", "no carrinho", pt.felipe.compras.logic.cartCount(item), { vm.setCartQty(item, it) }, low = 1)
             product?.let { ProductCard(it); Spacer(Modifier.height(10.dp)) }
             if (looking) Text("A procurar o produto…", color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -149,7 +148,7 @@ fun ScanButton(label: String, onClick: () -> Unit) {
 
 /** Full-width way into the camera, for when the product is in your hand and typing its name is the slow way. */
 @Composable
-fun ScanWide(label: String, onClick: () -> Unit) {
+fun ScanWide(onClick: () -> Unit) {
     val pal = LocalPalette.current
     Row(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -157,7 +156,7 @@ fun ScanWide(label: String, onClick: () -> Unit) {
             .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
     ) {
         Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, tint = pal.act, modifier = Modifier.size(22.dp))
-        Text(label, color = pal.act, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+        Text("Tenho o produto na mão: ler código", color = pal.act, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
     }
 }
 
