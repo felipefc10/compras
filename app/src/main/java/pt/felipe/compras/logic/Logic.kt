@@ -387,6 +387,12 @@ class PutAway(private val gapMs: Long = 1500) {
     }
     /** Packs scanned so far for this item in this session (1 for the first scan). */
     fun stored(itemId: String): Int { val n = (known[itemId] ?: 0) + 1; known[itemId] = n; return n }
+    /** One pack less of this item: it was read by mistake. [wasAdded] = that pack had been added, not just confirmed. */
+    fun takeBack(itemId: String, wasAdded: Boolean) {
+        fun less(m: MutableMap<String, Int>) { val n = (m[itemId] ?: 0) - 1; if (n > 0) m[itemId] = n else m.remove(itemId) }
+        less(known)
+        if (wasAdded) less(added)
+    }
     fun unknownScan(ean: String) { unknown[ean] = (unknown[ean] ?: 0) + 1 }
     val total get() = known.values.sum() + unknown.values.sum()
 }

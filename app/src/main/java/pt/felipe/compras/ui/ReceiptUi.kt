@@ -277,6 +277,8 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
             LazyColumn(Modifier.weight(1f)) {
                 itemsIndexed(rows, key = { i, _ -> i }) { i, r ->
                     val item = r.itemId?.let(byId::get)
+                    var counting by remember { mutableStateOf(false) }
+                    if (counting) NumberDialog("Quantos?", item?.name ?: r.text, r.qty, 1..99, onDismiss = { counting = false }) { counting = false; r.qty = it; touch() }
                     Row(
                         Modifier.fillMaxWidth().background(if (!r.include) p.bg else Color.Transparent).padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -300,7 +302,7 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
                             }
                         }
                         Text("${r.qty}×", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = p.ink,
-                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { r.qty = if (r.qty >= 9) 1 else r.qty + 1; touch() }.padding(6.dp)
+                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { counting = true }.padding(horizontal = 6.dp, vertical = 12.dp)
                                 .semantics { contentDescription = "Quantidade ${r.qty}, tocar para mudar" })
                         Text(eur(r.price), fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = p.ink, modifier = Modifier.width(78.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
                     }

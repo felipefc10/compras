@@ -60,7 +60,7 @@ import pt.felipe.compras.logic.sortedForCheapest
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProductPicker(vm: AppViewModel, item: Item, market: Market, onClose: () -> Unit) {
+fun ProductPicker(vm: AppViewModel, item: Item, market: Market, onCamera: (Boolean) -> Unit, onClose: () -> Unit) {
     val p = LocalPalette.current
     val entry = item.products[market.id]
     var mode by remember { mutableStateOf(entry?.mode ?: Mode.PICK) }
@@ -86,11 +86,39 @@ fun ProductPicker(vm: AppViewModel, item: Item, market: Market, onClose: () -> U
     }
     LaunchedEffect(Unit) { run(q) }
 
+    // The product is in your hand: its barcode chooses it, without typing or looking for it in the results.
+    var scanning by remember { mutableStateOf(false) }
+    var code by remember { mutableStateOf("") }
+    var hand by remember { mutableStateOf<Product?>(null) }
+    var known by remember { mutableStateOf<Product?>(null) }
+    var note by remember { mutableStateOf<String?>(null) }
+    fun camera(on: Boolean) { scanning = on; onCamera(on) }
+    fun scanned(ean: String) {
+        camera(false)
+        code = ean; hand = null; known = null
+        note = "A procurar o código $ean…"
+        scope.launch {
+            val (here, what) = vm.productFor(ean, market)
+            if (code != ean) return@launch // another one scanned meanwhile
+            known = what
+            if (here != null) {
+                mode = Mode.PICK; hand = here; picked[here.id] = here
+                note = "É este. Já está escolhido."
+            } else {
+                note = (if (what != null) "${what.name}: " else "") + "o ${market.name} não encontra este código. Escolhe o produto na lista, e o código fica ligado a ${item.name}."
+                if (what != null) { mode = Mode.PICK; q = (pt.felipe.compras.logic.genericName(what.name, what.brand) + " " + what.brand).trim(); run(q) }
+            }
+        }
+    }
+    if (scanning) {
+        BarcodeScanner(onResult = ::scanned, onClose = { camera(false) }, title = "Lê o produto que tens na mão")
+        return
+    }
+
     val best = if (mode == Mode.CHEAPEST) results?.let { cheapestOf(it, filter) } else null
     val shown = when {
-        results == null -> emptyList()
-        mode == Mode.CHEAPEST -> sortedForCheapest(results!!, filter)
-        else -> results!!
+        mode == Mode.CHEAPEST -> results?.let { sortedForCheapest(it, filter) }.orEmpty()
+        else -> listOfNotNull(hand) + results.orEmpty().filter { it.id != hand?.id }
     }
     val canSave = if (mode == Mode.CHEAPEST) q.isNotBlank() else picked.isNotEmpty()
 
@@ -110,7 +138,9 @@ fun ProductPicker(vm: AppViewModel, item: Item, market: Market, onClose: () -> U
                     else "Todos os dias procura este termo e escolhe o mais barato por kg ou litro.",
                     color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 8.dp),
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ScanWide("Tenho o produto na mão: ler código") { camera(true) }
+                note?.let { Text(it, color = if (hand != null) p.ok else p.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp)) }
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         q, { q = it }, singleLine = true, placeholder = { Text("Pesquisar no ${market.name}") }, colors = fieldColors(),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { run(q) }),
@@ -132,7 +162,7 @@ fun ProductPicker(vm: AppViewModel, item: Item, market: Market, onClose: () -> U
             }
             // Re-sorting (mode/filter/new results) jumps back to the top so the best match is visible.
             val listState = rememberLazyListState()
-            LaunchedEffect(mode, filter, results) { listState.scrollToItem(0) }
+            LaunchedEffect(mode, filter, results, hand) { listState.scrollToItem(0) }
             LazyColumn(Modifier.weight(1f), state = listState) {
                 items(shown, key = { it.id }) { r ->
                     val sel = if (mode == Mode.PICK) picked.containsKey(r.id) else best?.id == r.id
@@ -166,7 +196,10 @@ fun ProductPicker(vm: AppViewModel, item: Item, market: Market, onClose: () -> U
                 when { mode == Mode.CHEAPEST -> "Usar o mais barato"; picked.size > 1 -> "Guardar ${picked.size} produtos"; else -> "Guardar produto" },
                 enabled = canSave, modifier = Modifier.fillMaxWidth().padding(16.dp),
             ) {
-                vm.item(item.id)?.let { now -> vm.savePick(now, market, mode, picked.values.toList(), q, filter, best) }
+                vm.item(item.id)?.let { now -> vm.savePick(now, market, mode, picked.values.toList(), q, filter, best)
+                    // The code read is known from now on, in the store and at home, and the other stores get the product too.
+                    if (code.isNotBlank() && mode == Mode.PICK) { vm.linkEan(now, code); vm.assignMarkets(item.id, code, known, except = market.id) }
+                }
                 onClose()
             }
         }

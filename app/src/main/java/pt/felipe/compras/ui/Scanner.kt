@@ -1,5 +1,7 @@
 package pt.felipe.compras.ui
 
+import androidx.compose.material.icons.rounded.FlashlightOff
+import androidx.compose.material.icons.rounded.FlashlightOn
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -78,30 +80,25 @@ fun BarcodeScanner(
     /** Shown above the manual-entry field (e.g. the put-away tally). */
     extra: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {},
 ) {
-    val ctx = LocalContext.current
-    var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
-    var denied by remember { mutableStateOf(false) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> granted = ok; denied = !ok }
-    LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
     val done by rememberUpdatedState(onResult)
+    var torch by remember { mutableStateOf(false) }
     var typed by remember { mutableStateOf("") }
 
     // Drawn as a full-screen layer in the app window (a camera preview stays black inside a separate dialog window).
     BackHandler(onBack = onClose)
     run {
         Box(Modifier.fillMaxSize().zIndex(10f).background(Color.Black).pointerInput(Unit) { detectTapGestures { } }.imePadding()) {
-            if (granted) CameraPreview(continuous) { code -> done(code) }
-            else Text(
-                if (denied) "Sem acesso à câmara. Permite a câmara nas definições do Android, ou escreve o número em baixo." else "A pedir acesso à câmara…",
-                color = Color.White, modifier = Modifier.align(Alignment.Center).padding(32.dp),
-            )
-            // Aim frame
-            if (granted) Box(
-                Modifier.align(Alignment.Center).fillMaxWidth(0.8f).height(170.dp)
-                    .border(3.dp, Color(0xFFFFD43B), RoundedCornerShape(16.dp)),
-            )
+            CameraAccess("ou escreve o número em baixo") {
+                CameraPreview(continuous, torch = torch) { code -> done(code) }
+                // Aim frame
+                Box(
+                    Modifier.align(Alignment.Center).fillMaxWidth(0.8f).height(170.dp)
+                        .border(3.dp, Color(0xFFFFD43B), RoundedCornerShape(16.dp)),
+                )
+            }
             Row(Modifier.statusBarsPadding().padding(8.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
+                TorchButton(torch) { torch = it }
                 IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, contentDescription = "Fechar", tint = Color.White) }
             }
             Column(
@@ -125,8 +122,47 @@ fun BarcodeScanner(
     }
 }
 
+/**
+ * Asks for the camera and shows [content] once it's allowed. Refused, it says so with a button to Android's
+ * settings, because Android stops asking after two refusals; coming back with the camera allowed opens it.
+ */
 @Composable
-fun CameraPreview(continuous: Boolean, qr: Boolean = false, onCode: (String) -> Unit) {
+fun CameraAccess(otherwise: String, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
+    val ctx = LocalContext.current
+    fun allowed() = ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    var granted by remember { mutableStateOf(allowed()) }
+    var denied by remember { mutableStateOf(false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> granted = ok; denied = !ok }
+    LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { granted = allowed(); onPauseOrDispose { } }
+    Box(Modifier.fillMaxSize()) {
+        if (granted) content()
+        else Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(if (denied) "Sem acesso à câmara. Permite-a nas definições do Android, $otherwise." else "A pedir acesso à câmara…", color = Color.White)
+            if (denied) Box(Modifier.padding(top = 12.dp)) {
+                PrimaryButton("Abrir definições", small = true) {
+                    ctx.startActivity(
+                        android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", ctx.packageName, null))
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The phone's light, for a dark pantry or the bottom shelf. Nothing on phones without one. */
+@Composable
+fun TorchButton(on: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
+    val ctx = LocalContext.current
+    if (!ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)) return
+    IconButton(onClick = { onChange(!on) }, modifier = modifier) {
+        Icon(if (on) Icons.Rounded.FlashlightOff else Icons.Rounded.FlashlightOn, contentDescription = if (on) "Apagar a lanterna" else "Acender a lanterna", tint = if (on) Color(0xFFFFD43B) else Color.White)
+    }
+}
+
+@Composable
+fun CameraPreview(continuous: Boolean, qr: Boolean = false, torch: Boolean = false, onCode: (String) -> Unit) {
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val latest by rememberUpdatedState(onCode)
@@ -134,6 +170,8 @@ fun CameraPreview(continuous: Boolean, qr: Boolean = false, onCode: (String) -> 
         scaleType = PreviewView.ScaleType.FILL_CENTER
         implementationMode = PreviewView.ImplementationMode.COMPATIBLE // TextureView: SurfaceView stays black inside a dialog
     } }
+    var bound by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
+    LaunchedEffect(bound, torch) { bound?.takeIf { it.cameraInfo.hasFlashUnit() }?.cameraControl?.enableTorch(torch) }
     DisposableEffect(owner) {
         val executor = Executors.newSingleThreadExecutor()
         val scanner = BarcodeScanning.getClient(
@@ -189,6 +227,7 @@ fun CameraPreview(continuous: Boolean, qr: Boolean = false, onCode: (String) -> 
                 // Phone cameras can't focus closer than ~10 cm; a 2x zoom lets the code fill the frame from further away.
                 val max = camera.cameraInfo.zoomState.value?.maxZoomRatio ?: 1f
                 camera.cameraControl.setZoomRatio(minOf(2f, max))
+                bound = camera
             }
         }, ContextCompat.getMainExecutor(ctx))
         onDispose {
@@ -204,20 +243,13 @@ fun CameraPreview(continuous: Boolean, qr: Boolean = false, onCode: (String) -> 
 /** Full-screen camera that returns the text of the first QR code it reads (a Compras invite). */
 @Composable
 fun QrScanner(onResult: (String) -> Unit, onClose: () -> Unit) {
-    val ctx = LocalContext.current
-    var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
-    var denied by remember { mutableStateOf(false) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> granted = ok; denied = !ok }
-    LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
     val done by rememberUpdatedState(onResult)
     BackHandler(onBack = onClose)
     Box(Modifier.fillMaxSize().zIndex(10f).background(Color.Black).pointerInput(Unit) { detectTapGestures { } }) {
-        if (granted) CameraPreview(continuous = false, qr = true) { done(it) }
-        else Text(
-            if (denied) "Sem acesso à câmara. Permite a câmara nas definições do Android, ou cola o convite." else "A pedir acesso à câmara…",
-            color = Color.White, modifier = Modifier.align(Alignment.Center).padding(32.dp),
-        )
-        if (granted) Box(Modifier.align(Alignment.Center).fillMaxWidth(0.7f).aspectRatio(1f).border(3.dp, Color(0xFFFFD43B), RoundedCornerShape(16.dp)))
+        CameraAccess("ou cola o convite") {
+            CameraPreview(continuous = false, qr = true) { done(it) }
+            Box(Modifier.align(Alignment.Center).fillMaxWidth(0.7f).aspectRatio(1f).border(3.dp, Color(0xFFFFD43B), RoundedCornerShape(16.dp)))
+        }
         Row(Modifier.statusBarsPadding().padding(8.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Aponta ao código QR do convite", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
             IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, contentDescription = "Fechar", tint = Color.White) }

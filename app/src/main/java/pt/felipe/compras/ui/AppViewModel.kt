@@ -43,7 +43,8 @@ import pt.felipe.compras.stores.StoreApi
 import pt.felipe.compras.stores.Stores
 import pt.felipe.compras.data.toMaps
 
-data class Toast(val message: String, val undo: (() -> Unit)? = null, val id: Long = System.nanoTime())
+/** [undo] runs from the button on the message, "Anular" unless [action] names it otherwise. */
+data class Toast(val message: String, val undo: (() -> Unit)? = null, val action: String = "Anular", val id: Long = System.nanoTime())
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("compras", Context.MODE_PRIVATE)
@@ -210,7 +211,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun say(message: String, undo: (() -> Unit)? = null) { _toast.value = Toast(message, undo) }
+    fun say(message: String, action: String = "Anular", undo: (() -> Unit)? = null) { _toast.value = Toast(message, undo, action) }
     fun dismissToast() { _toast.value = null }
 
     fun setView(marketId: String?) {
@@ -274,9 +275,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun patch(itemId: String, fields: Map<String, Any?>) = repo.patch(id, itemId, fields)
 
+    private val _justPicked = MutableStateFlow<String?>(null)
+    /** The item last put in the cart from the list: its quantity stays at hand until the next one, or until closed. */
+    val justPicked: StateFlow<String?> = _justPicked.asStateFlow()
+    fun closePicked() { _justPicked.value = null }
+
     /** Ticks/unticks. Ticking puts the planned number of packs in the cart. Returns true when the item just went into the cart without a price at the current market. */
     fun toggleCart(item: Item): Boolean {
         patch(item.id, mapOf("inCart" to !item.inCart, "cartAt" to System.currentTimeMillis(), "cartQty" to if (item.inCart) 0 else plannedQty(item)))
+        if (!item.inCart) _justPicked.value = item.id else if (_justPicked.value == item.id) _justPicked.value = null
         val market = _view.value ?: return false
         return !item.inCart && pt.felipe.compras.logic.priceAt(item, market) == null
     }
@@ -306,6 +313,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val cart = items().filter { it.onList && it.inCart && finishedAt[it.id] != it.updatedAt }
         if (cart.isEmpty()) return
         finishedAt = cart.associate { it.id to it.updatedAt }
+        closePicked()
         val now = System.currentTimeMillis()
         val market = _view.value
         val lines = restock(cart)
@@ -393,7 +401,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             patch(item.id, back)
         }
         val low = item.minStock > 0 && after < item.minStock && !item.onList
-        if (!quiet) say("${item.name}: $after em casa" + if (low) " · vai para a lista" else "", undo)
+        if (!quiet) say("${item.name}: $after em casa" + if (low) " · vai para a lista" else "", undo = undo)
         return Used(after, low, undo)
     }
 
@@ -453,6 +461,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (found != null) {
             if (found.onList && !found.inCart) { say("${found.name} já está na lista"); return null }
             patch(found.id, mapOf("onList" to true, "inCart" to false, "addedAt" to System.currentTimeMillis()))
+            // Sold only elsewhere as far as the item knows: it would come back to the list and not show here.
+            val here = _snap.value?.meta?.markets?.firstOrNull { it.id == _view.value }
+            if (here != null && found.markets.isNotEmpty() && here.id !in found.markets) {
+                val where = _snap.value?.meta?.markets.orEmpty().filter { it.id in found.markets }.joinToString(", ") { it.name }
+                say("${found.name} na lista, mas só para $where", action = "Também aqui") { setMarket(found, here.id, true) }
+                return null
+            }
             val remembered = found.products.values.any { it.picks.isNotEmpty() || it.term.isNotBlank() }
             say(if (remembered) "${found.name} de volta, com as marcas que escolheste" else "${found.name} de volta à lista")
             return null
@@ -478,7 +493,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun linkEan(item: Item, ean: String) {
-        if (ean.isNotBlank() && ean !in item.eans) patch(item.id, mapOf("eans" to item.eans + ean))
+        if (ean.isNotBlank() && ean !in item.eans) patch(item.id, mapOf("eans" to FieldValue.arrayUnion(ean)))
     }
 
     /**
@@ -487,10 +502,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * already set by hand (a price you typed there isn't replaced).
      */
     fun assignMarkets(itemId: String, ean: String, known: Product?, except: String? = null) = viewModelScope.launch {
+        val at = assign(itemId, ean, known, except)
+        if (at.isNotEmpty()) say("${item(itemId)?.name.orEmpty()}: à venda em ${at.joinToString(", ") { it.name }}")
+    }
+
+    /** Does the work of [assignMarkets] and returns the markets where the product was found. */
+    suspend fun assign(itemId: String, ean: String, known: Product?, except: String? = null): List<Market> {
         val found = findAtStores(ean, known, except)
         // A new item reaches the snapshot a moment after it is saved.
         val item = withTimeoutOrNull(5_000) { _snap.first { s -> s?.items?.any { it.id == itemId } == true } }
-            ?.items?.first { it.id == itemId } ?: return@launch
+            ?.items?.first { it.id == itemId } ?: return emptyList()
         val now = System.currentTimeMillis()
         val products = item.products.toMutableMap()
         val at = mutableListOf<Market>()
@@ -500,9 +521,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             products[m.id] = cur.copy(picks = cur.picks.filter { it.id != p.id } + p, checkedAt = now)
             at += m
         }
-        if (at.isEmpty()) return@launch
+        if (at.isEmpty()) return at
         patch(item.id, mapOf("products" to products.mapValues { it.value.toMap() }, "markets" to (item.markets + at.map { it.id }).distinct()))
-        say("${item.name}: à venda em ${at.joinToString(", ") { it.name }}")
+        return at
     }
 
     /** The scanned product at every online market of the list, with today's price (markets that don't sell it are left out). */
@@ -579,20 +600,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         patch(item.id, fields)
         val undo = { patch(item.id, mapOf("used" to FieldValue.arrayRemove(*stamps.toTypedArray()))) }
         val low = item.minStock > 0 && !item.onList
-        if (!quiet) say("${item.name}: 0 em casa" + if (low) " · vai para a lista" else "", undo)
+        if (!quiet) say("${item.name}: 0 em casa" + if (low) " · vai para a lista" else "", undo = undo)
         return Used(0, low, undo)
     }
 
     /**
      * Put-away: the [n]-th pack of this item scanned in this session. Packs the purchase already counted
-     * ("Terminar compras" or a receipt today) are only confirmed; extra ones are added. Returns true if added.
+     * ("Terminar compras" or a receipt today) are only confirmed; extra ones are added. Says whether it was added.
      */
-    fun putAway(item: Item, n: Int): Boolean {
+    fun putAway(item: Item, n: Int): PutBack {
         val now = System.currentTimeMillis()
-        if (!pt.felipe.compras.logic.putAwayAdds(item, n, now)) return false
+        if (!pt.felipe.compras.logic.putAwayAdds(item, n, now)) return PutBack(false) {}
         patch(item.id, mapOf("stock" to FieldValue.increment(1), "snoozed" to false, "lastBought" to now, "lastBoughtQty" to n, "bought" to pt.felipe.compras.logic.afterScan(item, 1, now).toMaps()) + scanSource(item, now))
-        return true
+        return PutBack(true) {
+            patch(item.id, mapOf(
+                "stock" to FieldValue.increment(-1), "lastBought" to item.lastBought, "lastBoughtQty" to item.lastBoughtQty,
+                "lastBoughtBy" to item.lastBoughtBy, "bought" to item.bought.toMaps(),
+            ))
+        }
     }
+
+    /** One pack put away: whether it was added (or already counted by the purchase), and how to take it back. */
+    class PutBack(val added: Boolean, val undo: () -> Unit)
 
     /** Several packs of one item at once (an unknown code linked after put-away). Returns how many were added. */
     fun putAwayMany(item: Item, n: Int): Int {
@@ -631,7 +660,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Creates an item from the new-item sheet, with the product chosen there (nothing is created before). Returns its id. */
     fun createItem(
         name: String, category: String, choice: Choice, at: Market?, results: List<Product>,
-        qty: Int, onList: Boolean, stock: Int?, min: Int,
+        qty: Int, onList: Boolean, stock: Int?, min: Int, ean: String = "",
     ): String {
         val now = System.currentTimeMillis()
         val entry = when (choice) {
@@ -640,14 +669,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Choice.NameOnly -> null
         }
         // Same name as an item you have: it's another brand of it, not a second item.
-        items().firstOrNull { it.nameKey == nameKey(name.trim()) }?.let { return addToExisting(it, entry, at, onList, stock, min) }
+        items().firstOrNull { it.nameKey == nameKey(name.trim()) }?.let { linkEan(it, ean); return addToExisting(it, entry, at, onList, stock, min) }
         val newId = "i-${now.toString(36)}-${(1000..9999).random()}"
         val clean = name.trim().replace(Regex("\\s+"), " ").replaceFirstChar { it.uppercase() }
         val item = Item(
             id = newId, name = clean, nameKey = nameKey(clean), category = category, qty = if (qty > 1) "$qty" else "",
             markets = listOfNotNull(_view.value, if (entry != null) at?.id else null).distinct(),
             products = if (entry != null && at != null) mapOf(at.id to entry) else emptyMap(),
-            onList = onList, addedAt = now, stock = stock, minStock = min,
+            onList = onList, addedAt = now, stock = stock, minStock = min, eans = listOfNotNull(ean.ifBlank { null }),
         )
         repo.save(id, item)
         say(if (onList) "${item.name} adicionado" else "${item.name}: a controlar em casa")
@@ -874,7 +903,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val n = if (item.onList && item.inCart) cartCount(item) + 1 else plannedQty(item)
             patch(item.id, mapOf("onList" to true, "inCart" to true, "cartAt" to System.currentTimeMillis(), "cartQty" to n))
             val needs = market != null && pt.felipe.compras.logic.priceAt(item, market) == null
-            say(if (n > 1) "${item.name} ×$n no carrinho" else "${item.name} no carrinho")
+            dismissToast() // "A procurar…"
+            _justPicked.value = item.id
             return ScanResult.Matched(item, needs)
         }
         return ScanResult.Unknown(ean, runCatching { stores.byBarcode(market, ean) }.getOrNull())
@@ -897,6 +927,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Unit
         }
         return PickedUp(item, n, market != null && pt.felipe.compras.logic.priceAt(item, market) == null, undo)
+    }
+
+    /** "Modo loja", something without a barcode (fruit, bread) that is on no list yet: a new item, already in the cart. Returns its id. */
+    fun addByHand(name: String): String {
+        val now = System.currentTimeMillis()
+        val clean = name.trim().replace(Regex("\\s+"), " ").replaceFirstChar { it.uppercase() }
+        val newId = "i-${now.toString(36)}-${(1000..9999).random()}"
+        repo.save(id, Item(
+            id = newId, name = clean, nameKey = nameKey(clean), category = pt.felipe.compras.logic.guessCategory(clean, items()),
+            markets = listOfNotNull(_view.value), onList = true, inCart = true, cartAt = now, addedAt = now, cartQty = 1,
+        ))
+        return newId
+    }
+
+    /**
+     * The product in your hand, as [market] sells it: by barcode where the store's search takes one, otherwise by
+     * what the other stores call it. The second value is what the barcode is when this market doesn't have it.
+     */
+    suspend fun productFor(ean: String, market: Market): Pair<Product?, Product?> {
+        if (market.id in Stores.BARCODE) {
+            val here = runCatching { pt.felipe.compras.logic.productAt(stores, market.id, ean, null) }.getOrNull()
+            return if (here != null) here to here else null to runCatching { stores.byBarcode(null, ean) }.getOrNull()
+        }
+        val names = Stores.BARCODE.mapNotNull { s -> runCatching { pt.felipe.compras.logic.productAt(stores, s, ean, null) }.getOrNull() }
+            .ifEmpty { listOfNotNull(runCatching { stores.byBarcode(null, ean) }.getOrNull()) }
+        return runCatching { productByNames(stores, market.id, ean, names, items()) }.getOrNull() to names.firstOrNull()
     }
 
     /** What the current store says a barcode is (with today's price where the store searches by barcode). */
@@ -922,7 +978,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // Remembered whatever the view, so the next scan of it is known.
         if (product.ean.isNotBlank()) fields["eans"] = FieldValue.arrayUnion(product.ean)
         patch(itemId, fields)
-        say("${item.name} no carrinho")
+        _justPicked.value = itemId
         // Same as linking at home: the product is found at the other stores too, ready to compare and buy there.
         if (product.ean.isNotBlank()) assignMarkets(itemId, product.ean, storeFound(product), except = market)
     }
@@ -936,10 +992,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             mapOf(market to MarketEntry(Mode.PICK, picks = listOf(p), checkedAt = System.currentTimeMillis())) else emptyMap()
         repo.save(id, Item(
             id = newId, name = name.trim().replaceFirstChar { it.uppercase() }, nameKey = nameKey(name), products = products,
+            category = pt.felipe.compras.logic.guessCategory(name, items()),
             eans = listOfNotNull(product.ean.ifBlank { null }),
             onList = true, inCart = true, cartAt = System.currentTimeMillis(), addedAt = System.currentTimeMillis(), cartQty = packs ?: 0,
         ))
-        say("${name.trim()} no carrinho")
+        _justPicked.value = newId
         if (product.ean.isNotBlank()) assignMarkets(newId, product.ean, storeFound(product), except = market)
         return newId
     }

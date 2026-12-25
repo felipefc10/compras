@@ -1,5 +1,7 @@
 package pt.felipe.compras.ui
 
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.view.HapticFeedbackConstants
@@ -124,6 +126,42 @@ fun LinkHomeSheet(vm: AppViewModel, ean: String, count: Int, items: List<Item>, 
     }
 }
 
+/** The last thing read at home and what it did. [itemId] = null for a code nobody knows yet. */
+private data class LastRead(val itemId: String?, val text: String)
+
+/**
+ * The last read, over the camera controls. It stays until the next one, and its − n + sets how many packs it
+ * stands for: six cartons of milk are one read and five taps, and a wrong read is taken back with −.
+ */
+@Composable
+private fun LastReadBar(last: LastRead, name: String, n: Int, onMinus: () -> Unit, onPlus: () -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(12.dp))
+            .background(if (last.itemId != null) p.ok else p.warn).heightIn(min = 60.dp).padding(start = 14.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(last.text, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
+        if (last.itemId != null) TapStepper(n, name, onMinus, onPlus)
+    }
+}
+
+/** − n + where each tap is one pack, recorded one at a time. */
+@Composable
+private fun TapStepper(n: Int, label: String, onMinus: () -> Unit, onPlus: () -> Unit) {
+    val p = LocalPalette.current
+    Row(Modifier.height(48.dp).clip(RoundedCornerShape(10.dp)).background(p.surface), verticalAlignment = Alignment.CenterVertically) {
+        @Composable
+        fun tap(sign: String, what: String, onClick: () -> Unit) = Box(
+            Modifier.size(44.dp, 48.dp).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = "$what $label" },
+            contentAlignment = Alignment.Center,
+        ) { Text(sign, color = p.act, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        tap("−", "Menos", onMinus)
+        Text("$n", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = p.ink, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.width(32.dp))
+        tap("+", "Mais", onPlus)
+    }
+}
+
 /**
  * "Arrumar compras": the camera stays open and every scan is +1 at home, with a beep and a buzz.
  * Unknown barcodes are collected and linked once, at the end ([onFinish] gets them with their counts).
@@ -133,12 +171,28 @@ fun PutAwayScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, I
     val p = LocalPalette.current
     val view = LocalView.current
     val tally = remember { PutAway() }
+    val undos = remember { mutableMapOf<String, ArrayDeque<AppViewModel.PutBack>>() } // item id -> how to take back each pack
     var version by remember { mutableIntStateOf(0) }
-    var flash by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var last by remember { mutableStateOf<LastRead?>(null) }
     val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70) }.getOrNull() }
     DisposableEffect(Unit) { onDispose { tone?.release() } }
-    LaunchedEffect(flash) { if (flash != null) { delay(1600); flash = null } }
     val byId = items.associateBy { it.id }
+
+    fun store(itemId: String) {
+        val now = vm.item(itemId) ?: return
+        val put = vm.putAway(now, tally.stored(itemId))
+        if (put.added) tally.markAdded(itemId)
+        undos.getOrPut(itemId) { ArrayDeque() }.addLast(put)
+        last = LastRead(itemId, now.name + if (put.added) "" else " · já contado nas compras")
+        version++
+    }
+    fun takeBack(itemId: String) {
+        val put = undos[itemId]?.removeLastOrNull() ?: return
+        put.undo()
+        tally.takeBack(itemId, put.added)
+        last = if ((tally.known[itemId] ?: 0) > 0) LastRead(itemId, byId[itemId]?.name.orEmpty()) else null
+        version++
+    }
 
     BarcodeScanner(
         title = "Arrumar compras",
@@ -148,30 +202,21 @@ fun PutAwayScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, I
             if (tally.accept(ean, System.currentTimeMillis())) {
                 val hit = pt.felipe.compras.logic.findByEan(items, ean, null)?.first
                 if (hit != null) {
-                    val n = tally.stored(hit.id)
-                    val now = items.firstOrNull { it.id == hit.id } ?: hit
-                    flash = if (vm.putAway(now, n)) { tally.markAdded(hit.id); "+1 ${hit.name}" to true }
-                    else "✓ ${hit.name} · já contado nas compras" to true
+                    store(hit.id)
                     tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
                     view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                 } else {
                     tally.unknownScan(ean)
-                    flash = "Código novo · liga no fim" to false
+                    last = LastRead(null, "Código novo · dizes o que é no fim")
                     tone?.startTone(ToneGenerator.TONE_PROP_NACK, 200)
                     view.performHapticFeedback(HapticFeedbackConstants.REJECT)
+                    version++
                 }
-                version++
             }
         },
     ) {
         @Suppress("UNUSED_EXPRESSION") version // recompose on each scan
-        flash?.let { (msg, ok) ->
-            Text(
-                msg, color = Color.White, fontWeight = FontWeight.Bold,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(12.dp))
-                    .background(if (ok) p.ok else p.warn).padding(horizontal = 14.dp, vertical = 10.dp),
-            )
-        }
+        last?.let { l -> LastReadBar(l, byId[l.itemId]?.name.orEmpty(), tally.known[l.itemId] ?: 0, onMinus = { l.itemId?.let(::takeBack) }, onPlus = { l.itemId?.let(::store) }) }
         Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("ARRUMADOS", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = Color.White, modifier = Modifier.weight(1f))
@@ -195,22 +240,35 @@ fun PutAwayScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, I
 
 /**
  * "Gastei": the camera stays open and every scan is one pack used up (−1 at home), with a beep and a buzz.
- * The last one can be taken back. Unknown barcodes are collected and linked once, at the end ([onFinish]).
+ * The last one stays with its count, to change or take back. Unknown barcodes are linked once, at the end ([onFinish]).
  */
 @Composable
 fun UseUpScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, Int>) -> Unit) {
     val p = LocalPalette.current
     val view = LocalView.current
     val tally = remember { PutAway() } // same camera-bounce rule: one pack in view is one scan
-    val used = remember { linkedMapOf<String, Int>() } // item id -> packs used in this session
+    val used = remember { linkedMapOf<String, ArrayDeque<AppViewModel.Used>>() } // item id -> each pack used in this session
     var version by remember { mutableIntStateOf(0) }
-    var flash by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
-    var last by remember { mutableStateOf<Pair<String, AppViewModel.Used>?>(null) } // item id + how to undo it
+    var last by remember { mutableStateOf<LastRead?>(null) }
     val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70) }.getOrNull() }
     DisposableEffect(Unit) { onDispose { tone?.release() } }
-    LaunchedEffect(flash) { if (flash != null) { delay(2500); flash = null; last = null } }
     val byId = items.associateBy { it.id }
-    val total = used.values.sum() + tally.unknown.values.sum()
+
+    fun use(itemId: String) {
+        val now = vm.item(itemId) ?: return
+        val u = vm.usedOne(now, quiet = true)
+        used.getOrPut(itemId) { ArrayDeque() }.addLast(u)
+        last = LastRead(itemId, "${now.name} · ${u.left} em casa" + if (u.toList) " · vai para a lista" else "")
+        version++
+    }
+    fun takeBack(itemId: String) {
+        val all = used[itemId] ?: return
+        val u = all.removeLastOrNull() ?: return
+        u.undo()
+        if (all.isEmpty()) used.remove(itemId)
+        last = all.lastOrNull()?.let { LastRead(itemId, "${byId[itemId]?.name.orEmpty()} · ${it.left} em casa") }
+        version++
+    }
 
     BarcodeScanner(
         title = "Gastei",
@@ -220,53 +278,31 @@ fun UseUpScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, Int
             if (tally.accept(ean, System.currentTimeMillis())) {
                 val hit = pt.felipe.compras.logic.findByEan(items, ean, null)?.first
                 if (hit != null) {
-                    val now = items.firstOrNull { it.id == hit.id } ?: hit
-                    val u = vm.usedOne(now, quiet = true)
-                    used[hit.id] = (used[hit.id] ?: 0) + 1
-                    last = hit.id to u
-                    flash = "−1 ${hit.name} · ${u.left} em casa" + (if (u.toList) " · vai para a lista" else "") to true
+                    use(hit.id)
                     tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
                     view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                 } else {
                     tally.unknownScan(ean)
-                    last = null
-                    flash = "Código novo · liga no fim" to false
+                    last = LastRead(null, "Código novo · dizes o que é no fim")
                     tone?.startTone(ToneGenerator.TONE_PROP_NACK, 200)
                     view.performHapticFeedback(HapticFeedbackConstants.REJECT)
+                    version++
                 }
-                version++
             }
         },
     ) {
         @Suppress("UNUSED_EXPRESSION") version // recompose on each scan
-        flash?.let { (msg, ok) ->
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(12.dp))
-                    .background(if (ok) p.ok else p.warn).padding(start = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(msg, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(vertical = 10.dp))
-                last?.let { (id, u) ->
-                    Text(
-                        "Desfazer", color = Color.White, fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) {
-                            u.undo()
-                            used[id]?.let { n -> if (n > 1) used[id] = n - 1 else used.remove(id) }
-                            last = null; flash = null; version++
-                        }.padding(horizontal = 14.dp, vertical = 13.dp),
-                    )
-                }
-            }
-        }
+        val total = used.values.sumOf { it.size } + tally.unknown.values.sum()
+        last?.let { l -> LastReadBar(l, byId[l.itemId]?.name.orEmpty(), used[l.itemId]?.size ?: 0, onMinus = { l.itemId?.let(::takeBack) }, onPlus = { l.itemId?.let(::use) }) }
         Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("GASTOS", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = Color.White, modifier = Modifier.weight(1f))
                 Text("$total lidos", color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp)
             }
             if (total == 0) Text("Lê cada produto que acabou ou abriste. Cada leitura conta −1 em casa.", color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
-            for ((id, n) in used.entries.toList().takeLast(4)) Row(Modifier.padding(top = 4.dp)) {
+            for ((id, all) in used.entries.toList().takeLast(4)) Row(Modifier.padding(top = 4.dp)) {
                 Text(byId[id]?.name ?: "?", color = Color.White, modifier = Modifier.weight(1f))
-                Text("−$n", color = p.warn, fontWeight = FontWeight.Bold)
+                Text("−${all.size}", color = p.warn, fontWeight = FontWeight.Bold)
             }
             if (tally.unknown.isNotEmpty()) Text(
                 "${tally.unknown.values.sum()} por ligar no fim", color = p.tag, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp),

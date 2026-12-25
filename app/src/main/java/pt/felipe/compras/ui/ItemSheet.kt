@@ -1,5 +1,6 @@
 package pt.felipe.compras.ui
 
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -97,11 +98,15 @@ fun fieldColors() = LocalPalette.current.let { p ->
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, onClose: () -> Unit, onPick: (String) -> Unit) {
+fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, hidden: Boolean, onClose: () -> Unit, onPick: (String) -> Unit) {
     val p = LocalPalette.current
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scroll = rememberScrollState() // kept while the camera is open in the sheet's place
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var scanning by remember(item.id) { mutableStateOf(false) }
+    var codeNote by remember(item.id) { mutableStateOf<String?>(null) }
     var name by remember(item.id) { mutableStateOf(item.name) }
     var qty by remember(item.id) { mutableStateOf(item.qty) }
+    val freeQty = remember(item.id) { item.qty.isNotBlank() && item.qty.trim().toIntOrNull()?.takeIf { it in 1..99 } == null }
     var note by remember(item.id) { mutableStateOf(item.note) }
     var removed by remember { mutableStateOf(false) }
     var merging by remember { mutableStateOf(false) }
@@ -118,18 +123,42 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, onClose: () -
     AutoSave(qty) { v -> if (!removed) vm.patch(item.id, mapOf("qty" to v.trim())) }
     AutoSave(note) { v -> if (!removed) vm.patch(item.id, mapOf("note" to v.trim())) }
 
-    ModalBottomSheet(onDismissRequest = onClose, sheetState = state, containerColor = p.surface) {
+    fun scanned(ean: String) {
+        scanning = false
+        val owner = pt.felipe.compras.logic.findByEan(vm.snap.value?.items.orEmpty(), ean, null)?.first
+        if (owner != null && owner.id != item.id) { codeNote = "Este código já é de ${owner.name}. Se são a mesma coisa, junta os dois itens em baixo."; return }
+        vm.linkEan(current, ean)
+        codeNote = "Código ligado. A procurar nas lojas…"
+        scope.launch {
+            val at = vm.assign(item.id, ean, null)
+            codeNote = if (at.isEmpty()) "Código ligado: da próxima vez basta ler. As lojas online não o encontram."
+            else "Código ligado, com o preço de hoje: ${at.joinToString(", ") { it.name }}."
+        }
+    }
+    if (scanning) BarcodeScanner(onResult = ::scanned, onClose = { scanning = false }, title = "Lê o produto que tens na mão")
+    if (scanning || hidden) return
+
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().then(quiet.touch)) {
             Box(Modifier.size(1.dp).focusRequester(quiet.sink).focusable())
             Text(
                 item.name.uppercase(), fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = p.ink,
                 modifier = Modifier.padding(horizontal = 16.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(16.dp)) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(scroll).padding(16.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(name, { name = it }, label = { Text("Nome") }, singleLine = true, colors = fieldColors(), modifier = Modifier.weight(1f))
-                    OutlinedTextField(qty, { qty = it }, label = { Text("Quant.") }, singleLine = true, colors = fieldColors(), modifier = Modifier.width(96.dp), placeholder = { Text("1") })
+                    // A quantity in words ("500 g") keeps its field; a plain number has the stepper below.
+                    if (freeQty)
+                        OutlinedTextField(qty, { qty = it }, label = { Text("Quant.") }, singleLine = true, colors = fieldColors(), modifier = Modifier.width(96.dp), placeholder = { Text("1") })
                 }
+                if (item.onList && item.inCart) LineStepper("No carrinho", "embalagens", pt.felipe.compras.logic.cartCount(item), { vm.setCartQty(item, it) }, low = 1)
+                else if (pt.felipe.compras.logic.isLow(item)) Text(
+                    "Vais comprar ${pt.felipe.compras.logic.plannedQty(item)}: é o mínimo que queres ter em casa.",
+                    color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp),
+                )
+                else if (!freeQty)
+                    LineStepper("Quantos comprar", "embalagens", qty.trim().toIntOrNull()?.coerceAtLeast(1) ?: 1, { qty = if (it > 1) "$it" else "" }, low = 1)
                 Spacer(Modifier.height(10.dp))
                 CategoryPicker(item.category) { vm.patch(item.id, mapOf("category" to it)) }
                 Spacer(Modifier.height(10.dp))
@@ -148,6 +177,10 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, onClose: () -
                     },
                     color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 10.dp),
                 )
+                // One barcode fills in every online store at once.
+                ScanWide("Tenho o produto na mão: ler código") { scanning = true }
+                codeNote?.let { Text(it, color = p.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp)) }
+                Spacer(Modifier.height(10.dp))
                 val best = pt.felipe.compras.logic.bestChoice(item)
                 for (m in markets) MarketRow(vm, item, m, onPick, best?.takeIf { it.first == m.id }?.second)
 

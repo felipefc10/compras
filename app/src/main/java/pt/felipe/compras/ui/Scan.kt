@@ -100,6 +100,8 @@ fun PricePrompt(vm: AppViewModel, item: Item, market: Market, onClose: () -> Uni
         Column(Modifier.fillMaxWidth().background(pal.surface, RoundedCornerShape(20.dp)).padding(20.dp).imePadding()) {
             Text("QUANTO CUSTA?", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = pal.ink)
             Text("${item.name} no ${market.name}. Fica guardado para a próxima vez.", color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
+            // The price is asked right after ticking: the quantity is here too, so one question doesn't hide the other.
+            if (item.onList && item.inCart) LineStepper("Quantos?", "no carrinho", pt.felipe.compras.logic.cartCount(item), { vm.setCartQty(item, it) }, low = 1)
             product?.let { ProductCard(it); Spacer(Modifier.height(10.dp)) }
             if (looking) Text("A procurar o produto…", color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -146,71 +148,94 @@ fun ScanButton(label: String, onClick: () -> Unit) {
     }
 }
 
+/** Full-width way into the camera, for when the product is in your hand and typing its name is the slow way. */
+@Composable
+fun ScanWide(label: String, onClick: () -> Unit) {
+    val pal = LocalPalette.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(12.dp)).border(1.5.dp, pal.act, RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
+    ) {
+        Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, tint = pal.act, modifier = Modifier.size(22.dp))
+        Text(label, color = pal.act, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+    }
+}
+
 /** A barcode the list doesn't know yet: say which item it is (remembered from then on), or add it as a new item. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScanLinkSheet(vm: AppViewModel, ean: String, found: Product?, items: List<Item>, market: Market?, onClose: () -> Unit, onNeedsPrice: (String) -> Unit = {}, packs: Int? = null) {
+fun ScanLinkSheet(vm: AppViewModel, ean: String, found: Product?, items: List<Item>, market: Market?, onClose: () -> Unit, onNeedsPrice: (String) -> Unit = {}, packs: Int? = null, onLinked: (String) -> Unit = {}) {
     val pal = LocalPalette.current
-    var name by remember { mutableStateOf(found?.name ?: "") }
     var price by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
-    val product = (found ?: Product(id = ean, name = name, ean = ean)).let { if (found == null) it.copy(name = name.ifBlank { "Produto $ean" }) else it }
+    var sent by remember { mutableStateOf(false) } // one answer per code, however fast the taps
+    // No name from the stores: the product takes the item's name.
+    fun named(name: String) = found ?: Product(id = ean, name = name, ean = ean)
     val needsPrice = market != null && found?.price == null
     val typedPrice = parsePrice(price)
 
-    // Items on the list first, ranked by words shared with the product name; or search the whole catalogue.
-    val words = nameKey(found?.name ?: name).split(" ").filter { it.length > 2 }.toSet()
-    val candidates = remember(items, query, words) {
-        val k = nameKey(query)
-        val pool = if (k.isNotEmpty()) items.filter { k.split(" ").all { w -> it.nameKey.contains(w) } }
-        else items.filter { it.onList && !it.inCart }
-        pool.sortedByDescending { it.nameKey.split(" ").count { w -> w in words } }.take(8)
+    // Another brand of something you already have comes first, then what's on the list by shared words; or search them all.
+    val same = remember(items, found) { found?.let { pt.felipe.compras.logic.likelySameItem(items, it.name, it.brand) } }
+    val words = pt.felipe.compras.logic.coreWords(found?.name ?: "", found?.brand ?: "").toSet()
+    val candidates = remember(items, query, words, same) {
+        val pool = if (query.isNotBlank()) pt.felipe.compras.logic.findItems(items, query) else items.filter { it.onList && !it.inCart && it.id != same?.id }
+        pool.sortedWith(compareByDescending<Item> { pt.felipe.compras.logic.coreWords(it.name).count { w -> w in words } }.thenByDescending { it.onList }).take(8)
+    }
+    // What a new item would be called: what you typed, else the product's generic name ("Queijo emmental").
+    val newName = query.trim().ifEmpty { found?.let { pt.felipe.compras.logic.genericName(it.name, it.brand) } ?: "" }
+
+    fun link(it: Item) {
+        if (sent) return
+        sent = true
+        vm.linkScan(it.id, named(it.name), typedPrice, packs)
+        onLinked(it.id)
+        onClose()
+        // In the store and still no price: ask, as ticking it by hand does.
+        if (market != null && typedPrice == null && found?.price == null && pt.felipe.compras.logic.priceAt(it, market.id) == null) onNeedsPrice(it.id)
     }
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = pal.surface) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-            Text("PRODUTO LIDO", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = pal.ink)
-            Spacer(Modifier.height(8.dp))
+            Text("QUE ITEM É?", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = pal.ink)
+            Text("Fica ligado a este código: da próxima vez basta ler.", color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
             if (found != null) ProductCard(found)
-            else {
-                Text("Código $ean — não se encontrou o nome. Escreve o que é:", color = pal.muted, fontSize = 14.sp)
-                OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("Nome") }, colors = fieldColors(), modifier = Modifier.fillMaxWidth())
-            }
+            else Text("Código $ean: as lojas não o conhecem.", color = pal.muted, fontSize = 14.sp)
             if (needsPrice) Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 PriceField(price, { price = it }, Modifier.width(150.dp))
                 Text("  no ${market!!.name}", color = pal.muted)
             }
-
-            SectionLabel("É qual item?", Modifier.padding(top = 18.dp, bottom = 4.dp))
-            Text("Fica ligado a este código: da próxima vez basta ler.", color = pal.muted, fontSize = 14.sp)
-            OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Procurar no catálogo") }, colors = fieldColors(), modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+            if (same != null && query.isBlank()) Column(
+                Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(14.dp)).background(pal.ok.copy(alpha = 0.12f))
+                    .border(1.5.dp, pal.ok, RoundedCornerShape(14.dp)).clickable(role = Role.Button) { link(same) }.padding(14.dp),
+            ) {
+                Text("É ${same.name}?", color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text("Toca para ligar e pôr no carrinho.", color = pal.muted, fontSize = 14.sp)
+            }
+            OutlinedTextField(
+                query, { query = it }, singleLine = true, label = { Text("Procurar, ou escrever um nome novo") }, colors = fieldColors(),
+                keyboardOptions = KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+            )
             for (it in candidates) {
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            // No name from the stores: the product takes the item's name, not "Produto 123…".
-                            vm.linkScan(it.id, if (found == null && name.isBlank()) product.copy(name = it.name) else product, typedPrice, packs)
-                            onClose()
-                            // In the store and still no price: ask, as ticking it by hand does.
-                            if (market != null && typedPrice == null && found?.price == null && pt.felipe.compras.logic.priceAt(it, market.id) == null) onNeedsPrice(it.id)
-                        }.padding(horizontal = 8.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { link(it) }.padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(it.name, color = pal.ink, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                    if (it.onList) Text("na lista", color = pal.muted, fontSize = 13.sp)
+                    if (it.onList) Text(if (it.inCart) "no carrinho" else "na lista", color = pal.muted, fontSize = 13.sp)
                 }
                 HorizontalDivider(color = pal.line)
             }
-            if (candidates.isEmpty()) Text("Nenhum item parecido.", color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 8.dp))
-
-            SectionLabel("Ou é um item novo", Modifier.padding(top = 18.dp, bottom = 6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                var newName by remember(found) { mutableStateOf(found?.name ?: "") }
-                OutlinedTextField(newName, { newName = it }, singleLine = true, label = { Text("Nome do item") }, colors = fieldColors(), modifier = Modifier.weight(1f))
-                PrimaryButton("Adicionar", small = true, enabled = (newName.ifBlank { name }).isNotBlank()) {
-                    val id = vm.addScanned(newName.ifBlank { name }, product, typedPrice, packs); onClose()
-                    if (needsPrice && typedPrice == null) onNeedsPrice(id)
-                }
+            if (newName.isNotEmpty() && items.none { it.nameKey == nameKey(newName) }) PrimaryButton(
+                "Item novo: $newName", modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+            ) {
+                if (sent) return@PrimaryButton
+                sent = true
+                val id = vm.addScanned(newName, named(newName), typedPrice, packs)
+                onLinked(id)
+                onClose()
+                if (needsPrice && typedPrice == null) onNeedsPrice(id)
             }
             TextButton(onClick = onClose, modifier = Modifier.padding(top = 8.dp)) { Text("Cancelar") }
         }
