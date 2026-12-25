@@ -11,6 +11,7 @@ import pt.felipe.compras.logic.parseReceipt
 import pt.felipe.compras.logic.receiptRows
 import pt.felipe.compras.logic.secondReadingWins
 import java.io.File
+import kotlin.math.abs
 
 /**
  * Real receipt photos, kept outside the repository: RECEIPTS_DIR=<folder> gradlew testDebugUnitTest. Without it, skipped.
@@ -60,7 +61,7 @@ class RealReceiptsTest {
             val got = if (second != null && secondReadingWins(first, second)) second else first
             val left = got.lines.toMutableList()
             val missed = want.lines.filter { (name, packs, price) ->
-                val i = left.indexOfFirst { it.qty == packs && kotlin.math.abs(it.price - price) < 0.005 && sameName(it.text, name) }
+                val i = left.indexOfFirst { it.qty == packs && abs(it.price - price) < 0.005 && sameName(it.text, name) }
                 if (i >= 0) left.removeAt(i)
                 i < 0
             }
@@ -68,7 +69,7 @@ class RealReceiptsTest {
             if (missed.size > want.misses) wrong += "$id: missed ${missed.map { "${it.first} ${it.second}x ${it.third}" }}, read instead ${left.map { "${it.text} ${it.qty}x ${it.price}" }}"
             if (left.size > want.misses) wrong += "$id: ${left.size} lines that are not on the receipt"
             if (got.store != want.store) wrong += "$id: store ${got.store}, not ${want.store}"
-            if (got.total == null || kotlin.math.abs(got.total!! - want.total) > 0.005) wrong += "$id: total ${got.total}, not ${want.total}"
+            if (got.total == null || abs(got.total!! - want.total) > 0.005) wrong += "$id: total ${got.total}, not ${want.total}"
         }
         assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
     }

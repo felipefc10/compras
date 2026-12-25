@@ -27,6 +27,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PhotoCamera
@@ -34,15 +36,18 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Store
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +58,7 @@ import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -60,8 +66,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,13 +79,21 @@ import androidx.core.content.FileProvider
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers.Default
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import pt.felipe.compras.data.Item
 import pt.felipe.compras.data.Market
+import pt.felipe.compras.data.Photos
 import pt.felipe.compras.data.nameKey
 import pt.felipe.compras.logic.Match
 import pt.felipe.compras.logic.Receipt
+import pt.felipe.compras.logic.ReceiptPiece
 import pt.felipe.compras.logic.addsUp
 import pt.felipe.compras.logic.eur
 import pt.felipe.compras.logic.matchReceipt
@@ -90,34 +108,32 @@ import java.io.File
  * it is read again in high contrast (faded print darkened, logos behind the text whitened) and the better read wins.
  */
 suspend fun ocrRows(ctx: Context, uri: Uri): List<String> {
-    val Default = kotlinx.coroutines.Dispatchers.Default
-    val bmp = kotlinx.coroutines.withContext(Default) { pt.felipe.compras.data.Photos.upright(ctx, uri, 3200) }
-        ?: return ocrRows(kotlinx.coroutines.withContext(Default) { InputImage.fromFilePath(ctx, uri) })
+    val bmp = withContext(Default) { Photos.upright(ctx, uri, 3200) }
+        ?: return ocrRows(withContext(Default) { InputImage.fromFilePath(ctx, uri) })
     try {
         val pieces = ocrPieces(InputImage.fromBitmap(bmp, 0))
-        val first = kotlinx.coroutines.withContext(Default) { receiptRows(pieces) }
-        val r1 = kotlinx.coroutines.withContext(Default) { parseReceipt(first) }
+        val (first, r1) = withContext(Default) { receiptRows(pieces).let { it to parseReceipt(it) } }
         if (addsUp(r1) && r1.doubts == 0) return first
-        val sharp = kotlinx.coroutines.withContext(Default) { pt.felipe.compras.data.Photos.contrast(bmp, pieces.map { it.corners }) }
+        val sharp = withContext(Default) { Photos.contrast(bmp, pieces.map { it.corners }) }
         val second = try { ocrRows(InputImage.fromBitmap(sharp, 0)) } finally { sharp.recycle() }
-        val r2 = kotlinx.coroutines.withContext(Default) { parseReceipt(second) }
+        val r2 = withContext(Default) { parseReceipt(second) }
         return if (secondReadingWins(r1, r2)) second else first
     } finally { bmp.recycle() }
 }
 
 suspend fun ocrRows(image: InputImage): List<String> {
     val pieces = ocrPieces(image)
-    return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { receiptRows(pieces) }
+    return withContext(Default) { receiptRows(pieces) }
 }
 
-private suspend fun ocrPieces(image: InputImage): List<pt.felipe.compras.logic.ReceiptPiece> {
+private suspend fun ocrPieces(image: InputImage): List<ReceiptPiece> {
     // Cancelling waits for the reader to finish: the photo must not be freed while it is being read.
-    val text = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+    val text = withContext(NonCancellable) {
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image).await()
     }
     return text.textBlocks.flatMap { it.lines }.mapNotNull { l ->
         val c = l.cornerPoints?.takeIf { it.size == 4 } ?: return@mapNotNull null
-        pt.felipe.compras.logic.ReceiptPiece(l.text, c.flatMap { listOf(it.x.toDouble(), it.y.toDouble()) })
+        ReceiptPiece(l.text, c.flatMap { listOf(it.x.toDouble(), it.y.toDouble()) })
     }
 }
 
@@ -192,10 +208,10 @@ fun rememberReceiptInput(onText: (List<String>, Uri) -> Unit, onPdf: (List<Strin
     val photo = remember { File(ctx.cacheDir, "receipts").apply { mkdirs() }.let { File(it, "talao.jpg") } }
     val photoUri = remember { FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", photo) }
     // Reading takes a few seconds: shown until it ends, and "Cancelar" stops it.
-    var reading by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var reading by remember { mutableStateOf<Job?>(null) }
     reading?.let { ReadingDialog(onCancel = { it.cancel(); reading = null }) }
     fun busy(work: suspend () -> Unit) {
-        val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) { work() }
+        val job = scope.launch(start = CoroutineStart.LAZY) { work() }
         reading = job
         job.invokeOnCompletion { scope.launch { if (reading === job) reading = null } }
         job.start()
@@ -228,7 +244,7 @@ fun ReadingDialog(onCancel: (() -> Unit)?) {
         title = { Text("A ler o talão…") },
         text = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                androidx.compose.material3.CircularProgressIndicator(color = p.act)
+                CircularProgressIndicator(color = p.act)
                 Text("Demora alguns segundos.", color = p.muted)
             }
         },
@@ -277,7 +293,7 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
     var leaving by remember { mutableStateOf(false) }
     fun touch() { touched = true }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = {
-        if (it == androidx.compose.material3.SheetValue.Hidden && touched) { leaving = true; false } else true
+        if (it == SheetValue.Hidden && touched) { leaving = true; false } else true
     })
     val scope = rememberCoroutineScope()
     // The back button has already slid the sheet away when it asks: bring it back.
@@ -404,9 +420,9 @@ private fun EachPriceDialog(name: String, current: Double, packs: Int, weighed: 
     val p = LocalPalette.current
     // Starts with the old price selected, so typing replaces it.
     val start = String.format(java.util.Locale.forLanguageTag("pt-PT"), "%.2f", current)
-    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(start, androidx.compose.ui.text.TextRange(0, start.length))) }
-    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
-    androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(100); runCatching { focus.requestFocus() } }
+    var field by remember { mutableStateOf(TextFieldValue(start, TextRange(0, start.length))) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(100); runCatching { focus.requestFocus() } }
     val value = field.text.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 && it < 10_000 }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -416,8 +432,8 @@ private fun EachPriceDialog(name: String, current: Double, packs: Int, weighed: 
                 Text(name, color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
                 OutlinedTextField(
                     field, { v -> field = v.copy(text = v.text.filter { it.isDigit() || it == ',' || it == '.' }.take(8)) }, singleLine = true, colors = fieldColors(),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { value?.let(onSave) }),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { value?.let(onSave) }),
                     modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Preço" },
                 )
                 if (packs > 1 && value != null) Text("$packs × ${eur(value)} = ${eur(value * packs)}", color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))

@@ -23,10 +23,9 @@ private val LONE_PRICE = Regex("""^\(?-?\d{1,4}[.,]\d{2}\)?\s*[A-Z€]?$""")
  */
 fun receiptRows(pieces: List<ReceiptPiece>): List<String> {
     if (pieces.isEmpty()) return emptyList()
-    fun angle(c: List<Double>) = atan2(c[3] - c[1], c[2] - c[0])
     // Short pieces have an unsteady angle: the middle one of the longer half is the photo's.
     val long = pieces.sortedByDescending { hypot(it.corners[2] - it.corners[0], it.corners[3] - it.corners[1]) }
-        .take((pieces.size + 1) / 2).map { angle(it.corners) }.sorted()
+        .take((pieces.size + 1) / 2).map { atan2(it.corners[3] - it.corners[1], it.corners[2] - it.corners[0]) }.sorted()
     val a = long[long.size / 2]
     val c = cos(a)
     val s = sin(a)
@@ -66,15 +65,14 @@ fun receiptRows(pieces: List<ReceiptPiece>): List<String> {
         }
         return Rows(of, ys, cost)
     }
-    fun text(r: Rows): List<String> = r.y.indices.sortedBy { r.y[it] }.map { row ->
-        placed.indices.filter { r.of[it] == row }.joinToString("  ") { placed[it].text }
-    }
     val steps = { n: Int, by: Double -> (-n..n).map { it * by } }
     val tries = steps(8, 0.25).flatMap { t -> steps(3, 0.4).flatMap { v -> steps(3, 0.3).map { b -> rows(t, v, b) } } }
         .sortedBy { it.cost }.distinctBy { it.of.toList() }.take(40)
     return tries.map { r ->
-        val rows = text(r)
+        val rows = r.y.indices.sortedBy { r.y[it] }.map { row ->
+            placed.indices.filter { r.of[it] == row }.joinToString("  ") { placed[it].text }
+        }
         val read = parseReceipt(rows)
         rows to (if (addsUp(read)) 6.0 else 0.0) + read.agree - 2.0 * read.doubts - r.cost * 0.5
-    }.maxByOrNull { it.second }!!.first
+    }.maxBy { it.second }.first
 }

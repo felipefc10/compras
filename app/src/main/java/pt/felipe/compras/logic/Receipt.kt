@@ -2,6 +2,7 @@ package pt.felipe.compras.logic
 
 import pt.felipe.compras.data.Item
 import pt.felipe.compras.data.nameKey
+import kotlin.math.abs
 import kotlin.math.round
 
 /** One product line on a receipt. [qty] = packs (weighed items count as 1). [price] = line total. */
@@ -21,7 +22,7 @@ data class Receipt(
 /** The read lines, with the bottle deposits, add up to what the receipt says was due. */
 fun addsUp(r: Receipt): Boolean {
     val due = r.subtotal ?: r.total ?: return false
-    return r.lines.isNotEmpty() && kotlin.math.abs(r.lines.sumOf { it.price } + r.deposits - due) <= 0.015
+    return r.lines.isNotEmpty() && abs(r.lines.sumOf { it.price } + r.deposits - due) <= 0.015
 }
 
 /**
@@ -106,6 +107,8 @@ private fun qtyWithoutX(row: String): String {
 private val DATE = Regex("""\d{1,2}[/-]\d{1,2}[/-]\d{2,4}""")
 
 private fun num(s: String) = s.replace(',', '.').toDouble()
+/** A price that may not be there: a group the pattern left empty. */
+private fun numOrNull(s: String) = s.takeIf { it.isNotEmpty() }?.let(::num)
 private fun r2(d: Double) = round(d * 100) / 100
 
 /** Zeros the camera read for the letter O inside a word: "FRANG0", "OV0S". Sizes ("500G", "10OML") stay as they are. */
@@ -174,14 +177,14 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
     var repairs = 0
     var codedRows = 0 // priced rows that start the way this store prints them, and those that don't
     var uncodedRows = 0
-    var listed = store != "mercadona" // Mercadona's products start after its "Descrição  P. Unit  Valor" row
-    if (store == "mercadona" && clean.none { nameKey(it).contains("p unit") || nameKey(it).startsWith("descri") }) listed = true
+    fun titles(k: String) = k.contains("p unit") || k.startsWith("descri")
+    var listed = store != "mercadona" || clean.none { titles(nameKey(it)) } // Mercadona's products start after its "Descrição  P. Unit  Valor" row
     /** One product line whose packs and unit price were both printed. */
     fun counted(name: String, n: Double, weighed: Boolean, unit: Double, printed: Double?) {
         val computed = r2(n * unit)
         val price = printed ?: computed
         val packs = if (weighed) 1 else n.toInt().coerceIn(1, 99)
-        val agrees = kotlin.math.abs(price - computed) <= 0.02
+        val agrees = abs(price - computed) <= 0.02
         out += ReceiptLine(name, packs, price, r2(price / packs), weighed, unit.takeIf { weighed && agrees })
         if (printed != null) { if (!agrees) { alt[out.lastIndex] = computed; doubts++ } else agree++ }
         pendingName = null; pendingQty = null
@@ -195,7 +198,7 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
         val discount = DISCOUNT.any { k.startsWith(it) }
         val off = BRACKETS.find(row)?.takeIf { discount || store == "pingodoce" && !PINGO_CODE.containsMatchIn(row) }?.groupValues?.get(1)?.let(::num)
         val price = off?.let { -it } ?: PRICE_END.find(row)?.groupValues?.get(1)?.let(::num)
-        if (!listed) { if (k.contains("p unit") || k.startsWith("descri")) listed = true; continue }
+        if (!listed) { listed = titles(k); continue }
         CARD_SLIP.find(row)?.let { paid += num(it.groupValues[1]); ended = true }
         // Summaries that are not what was paid: "ºTotal Depósito Volta = 0,50", "TOTAL POUPANÇA (5,51)",
         // Mercadona's "PRODUTOS 70,26" and "DEPÓSITOS 0,20".
@@ -219,7 +222,7 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
         if (ended) continue
         if (price != null && (price < 0 || discount)) {
             val last = out.lastOrNull() ?: continue
-            if (price > 0 || off != null) taken[out.lastIndex] = (taken[out.lastIndex] ?: 0.0) + kotlin.math.abs(price)
+            if (price > 0 || off != null) taken[out.lastIndex] = (taken[out.lastIndex] ?: 0.0) + abs(price)
             alt.remove(out.lastIndex) // packs x price no longer describes a discounted line
             val p = r2(last.price - kotlin.math.abs(price))
             out[out.lastIndex] = last.copy(price = p, unitPrice = r2(p / last.qty))
@@ -230,7 +233,7 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
             if (c != null) {
                 val n = c.groupValues[1].toInt()
                 val name = c.groupValues[2].trim()
-                val unit = c.groupValues[3].takeIf { it.isNotEmpty() }?.let(::num)
+                val unit = numOrNull(c.groupValues[3])
                 val last = num(c.groupValues[4])
                 if (k.contains("deposito")) deposits += last
                 else if (n > 0 && name.count(Char::isLetter) >= 3) {
@@ -238,9 +241,8 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
                     codedRows++
                     if (unit != null) counted(lettersO(name), n.toDouble(), false, unit, last)
                     else {
-                        val bare = n > 1 && !Regex("""[A-Z]$""").containsMatchIn(row)
                         if (n > 1) doubts++
-                        val line = if (bare) r2(n * last) else last
+                        val line = if (n > 1 && row.last().isDigit()) r2(n * last) else last
                         out += ReceiptLine(lettersO(name), n, line, r2(line / n)); pendingName = null
                     }
                 }
@@ -250,7 +252,7 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
             val pn = pendingName
             if (w != null && pn != null) {
                 unpriced.remove(pn)
-                counted(COUNTED_START.replace(pn, ""), num(w.groupValues[1]), true, num(w.groupValues[2]), w.groupValues[3].takeIf { it.isNotEmpty() }?.let(::num))
+                counted(COUNTED_START.replace(pn, ""), num(w.groupValues[1]), true, num(w.groupValues[2]), numOrNull(w.groupValues[3]))
                 continue
             }
         }
@@ -261,8 +263,8 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
             val weighed = !count.all(Char::isDigit)
             val n = num(count.replace(Regex("(?i)\\s*kg"), ""))
             val unit = num(each)
-            val printed = end.takeIf { it.isNotEmpty() }?.let(::num)
-            val fits = printed != null && kotlin.math.abs(r2(n * unit) - printed) <= 0.02
+            val printed = numOrNull(end)
+            val fits = printed != null && abs(r2(n * unit) - printed) <= 0.02
             // "AGUA 6 X 1,50  2,99" could be a pack size in the name: the sum or a column gap tells it apart.
             if (n > 0 && (fits || gap.length > 1)) {
                 val name = plain(VAT_MARK.replace(before.trim(), ""))
@@ -340,7 +342,7 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
     // "a pagar" (Pingo Doce prints a TOTAL before its discounts too), then the first.
     val lineSum = out.sumOf { it.price } + deposits
     total = paid.distinct().maxByOrNull { c ->
-        paid.count { kotlin.math.abs(it - c) < 0.005 } + (if (kotlin.math.abs(lineSum - c) <= 0.015) 2 else 0) + (if (c == toPay) 0.5 else 0.0) - paid.indexOf(c) * 0.001
+        paid.count { abs(it - c) < 0.005 } + (if (abs(lineSum - c) <= 0.015) 2 else 0) + (if (c == toPay) 0.5 else 0.0) - paid.indexOf(c) * 0.001
     }
     // The receipt checks itself: if the printed prices add up to its total only with the discounts left in,
     // those rows were for information and the printed prices are what was paid.
@@ -360,8 +362,8 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
     if (unpriced.size == 1 && due != null) {
         val rest = r2(due - out.sumOf { it.price } - deposits)
         if (rest > 0.0 && rest < due) {
-            val n = if (store == "mercadona") unpriced[0].takeWhile(Char::isDigit).toIntOrNull()?.coerceIn(1, 99) ?: 1 else 1
-            val name = if (store == "mercadona") COUNTED_START.replace(unpriced[0], "") else unpriced[0]
+            val lost = unpriced[0]
+            val (n, name) = if (store == "mercadona") (lost.takeWhile(Char::isDigit).toIntOrNull()?.coerceIn(1, 99) ?: 1) to COUNTED_START.replace(lost, "") else 1 to lost
             out += ReceiptLine(lettersO(name), n, rest, r2(rest / n))
         }
     }

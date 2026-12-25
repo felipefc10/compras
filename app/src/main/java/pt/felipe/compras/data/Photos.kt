@@ -45,7 +45,7 @@ object Photos {
      * [text] = corners (x, y four times) of the text already found: ink and paper are measured there, because the
      * table or cloth around the receipt can be most of the photo.
      */
-    fun contrast(src: Bitmap, text: List<List<Double>> = emptyList()): Bitmap {
+    fun contrast(src: Bitmap, text: List<List<Double>>): Bitmap {
         val w = src.width
         val h = src.height
         // Luminance spread from a sample of the pixels: the darkest 1 % is ink, the paper starts around 40 %.

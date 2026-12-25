@@ -67,7 +67,10 @@ import pt.felipe.compras.data.Market
 import pt.felipe.compras.data.Mode
 import pt.felipe.compras.data.Seed
 import pt.felipe.compras.data.nameKey
+import pt.felipe.compras.logic.PerUnit
+import pt.felipe.compras.logic.Price
 import pt.felipe.compras.logic.eur
+import pt.felipe.compras.logic.perUnit
 import pt.felipe.compras.logic.priceAt
 
 /** Saves [value] shortly after typing stops, and once more when it leaves the screen, so nothing typed is lost. */
@@ -254,7 +257,7 @@ private fun MarketRow(vm: AppViewModel, item: Item, m: Market, onPick: (String) 
                 if (picks.isEmpty() && e?.mode != Mode.CHEAPEST) {
                     ManualPrice(e?.manual) { vm.item(item.id)?.let { now -> vm.setManual(now, m.id, it) } }
                     // Without it a bigger pack looks dearer than a smaller one.
-                    if (e?.manual != null) ManualSize(e.size, pt.felipe.compras.logic.perUnit(pt.felipe.compras.logic.Price(e.manual, manual = true, size = e.size))) { vm.item(item.id)?.let { now -> vm.setManualSize(now, m.id, it) } }
+                    if (e?.manual != null) ManualSize(e.size, perUnit(Price(e.manual, size = e.size))) { vm.item(item.id)?.let { now -> vm.setManualSize(now, m.id, it) } }
                 }
                 if (picks.isNotEmpty() || e?.mode == Mode.CHEAPEST) TextButton(onClick = { vm.setEntry(item, m.id, null) }) { Text("Esquecer produto") }
             }
@@ -276,9 +279,9 @@ private fun ManualPrice(initial: Double?, onSave: (Double?) -> Unit) {
 
 /** What the typed price buys: the pack's weight, or the price per kilo on the label. */
 @Composable
-private fun ManualSize(initial: String, stored: pt.felipe.compras.logic.PerUnit?, onSave: (String) -> Unit) {
+private fun ManualSize(initial: String, stored: PerUnit?, onSave: (String) -> Unit) {
     var v by remember { mutableStateOf(initial) }
-    AutoSave(v) { s -> onSave(s) }
+    AutoSave(v, onSave)
     OutlinedTextField(
         v, { v = it.take(16) }, singleLine = true, placeholder = { Text("200 g ou €/kg") }, colors = fieldColors(), modifier = Modifier.width(150.dp),
         supportingText = if (v.isBlank()) null else { { Text(stored?.let { "= ${eur(it.value)}/${it.unit}" } ?: "Ex.: 200 g ou 16,20 €/kg") } },
