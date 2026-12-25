@@ -42,17 +42,28 @@ object Photos {
     /**
      * Black print on white paper: grey, with everything as light as the paper (faded logos and watermarks printed
      * behind the text) pushed to white and the faint print darkened. Thermal receipts fade; this brings them back.
+     * [text] = corners (x, y four times) of the text already found: ink and paper are measured there, because the
+     * table or cloth around the receipt can be most of the photo.
      */
-    fun contrast(src: Bitmap): Bitmap {
+    fun contrast(src: Bitmap, text: List<List<Double>>): Bitmap {
         val w = src.width
         val h = src.height
         // Luminance spread from a sample of the pixels: the darkest 1 % is ink, the paper starts around 40 %.
         val hist = IntArray(256)
         val row = IntArray(w)
-        for (y in 0 until h step 4) {
-            src.getPixels(row, 0, w, 0, y, w, 1)
-            for (x in 0 until w step 4) hist[lum(row[x])]++
+        fun measure(x0: Int, y0: Int, x1: Int, y1: Int, step: Int) {
+            if (x1 <= x0) return
+            for (y in y0 until y1 step step) {
+                src.getPixels(row, 0, w, x0, y, x1 - x0, 1)
+                for (x in 0 until x1 - x0 step step) hist[lum(row[x])]++
+            }
         }
+        for (c in text) {
+            val xs = c.filterIndexed { i, _ -> i % 2 == 0 }
+            val ys = c.filterIndexed { i, _ -> i % 2 == 1 }
+            measure(xs.min().toInt().coerceIn(0, w), ys.min().toInt().coerceIn(0, h), xs.max().toInt().coerceIn(0, w), ys.max().toInt().coerceIn(0, h), 2)
+        }
+        if (hist.sum() < 1000) measure(0, 0, w, h, 4)
         val n = hist.sum()
         fun pct(p: Double): Int { var acc = 0; for (i in 0..255) { acc += hist[i]; if (acc >= n * p) return i }; return 255 }
         val black = pct(0.01)

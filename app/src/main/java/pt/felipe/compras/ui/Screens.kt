@@ -156,6 +156,16 @@ private fun Access(vm: AppViewModel, members: List<String>) {
     val ctx = LocalContext.current
     val account by vm.account.collectAsState()
     var invite by remember { mutableStateOf("") }
+    var removing by remember { mutableStateOf<String?>(null) }
+    removing?.let { m ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("Remover $m?") },
+            text = { Text("Esta conta deixa de abrir a lista. Podes convidá-la outra vez.") },
+            confirmButton = { TextButton(onClick = { removing = null; vm.removeMember(m) }) { Text("Remover", color = p.danger) } },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancelar") } },
+        )
+    }
     if (!pt.felipe.compras.data.Account.available(ctx) && account == null) return
     SectionLabel("Quem pode abrir a lista", Modifier.padding(top = 18.dp, bottom = 4.dp))
     val me = account
@@ -179,14 +189,14 @@ private fun Access(vm: AppViewModel, members: List<String>) {
     }
     for (m in members) Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(if (m == me) "$m (tu)" else m, color = p.ink, modifier = Modifier.weight(1f))
-        if (m != me) TextButton(onClick = { vm.removeMember(m) }) { Text("Remover", color = p.danger) }
+        if (m != me) TextButton(onClick = { removing = m }) { Text("Remover", color = p.danger) }
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
         OutlinedTextField(invite, { invite = it }, singleLine = true, placeholder = { Text("conta@gmail.com") }, colors = fieldColors(), modifier = Modifier.weight(1f))
         val ok = Regex("""^[^@\s]+@[^@\s]+\.[^@\s]+$""").matches(invite.trim())
         PrimaryButton("Convidar", small = true, enabled = ok) { vm.addMember(invite); invite = "" }
     }
-    Text("A pessoa convidada instala a app e toca em “Entrar com Google”. Não precisa do código.", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+    Text("Envia também o convite (“Convidar outro telemóvel”): a app pede-o ao abrir. Depois a pessoa toca em “Entrar com Google”.", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
 }
 
 @Composable
@@ -218,6 +228,7 @@ fun SettingsSheet(vm: AppViewModel, snap: Snapshot, onClose: () -> Unit) {
     val markets = snap.meta.markets
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
+        Box {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             Text("DEFINIÇÕES", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = p.ink)
 
@@ -311,6 +322,8 @@ fun SettingsSheet(vm: AppViewModel, snap: Snapshot, onClose: () -> Unit) {
                 confirmButton = { TextButton(onClick = { confirmDelete = false; vm.deleteExportedReceipts { recount++ } }) { Text("Apagar", color = p.danger) } },
                 dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } },
             )
+        }
+        ToastHost(vm, Modifier.align(Alignment.BottomCenter)) // messages behind this sheet would not be seen
         }
     }
 

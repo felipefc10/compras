@@ -1,5 +1,12 @@
 package pt.felipe.compras.ui
 
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -206,4 +213,32 @@ fun quietOpen(key: Any?): QuietOpen {
         awaitPointerEventScope { while (true) { awaitPointerEvent(PointerEventPass.Initial); touched[0] = true } }
     }
     return QuietOpen(sink, touch)
+}
+
+/** Type a count instead of tapping it up one by one. */
+@Composable
+fun NumberDialog(title: String, hint: String, current: Int, range: IntRange, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
+    val p = LocalPalette.current
+    // Starts with the old number selected, so typing replaces it.
+    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(current.toString(), androidx.compose.ui.text.TextRange(0, current.toString().length))) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(100); runCatching { focus.requestFocus() } }
+    val value = field.text.toIntOrNull()?.takeIf { it in range }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                Text(hint, color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
+                androidx.compose.material3.OutlinedTextField(
+                    field, { v -> field = v.copy(text = v.text.filter(Char::isDigit).take(3)) }, singleLine = true, colors = fieldColors(),
+                    keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { value?.let(onSave) }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Quantidade" },
+                )
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { value?.let(onSave) }, enabled = value != null) { Text("Guardar") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
 }

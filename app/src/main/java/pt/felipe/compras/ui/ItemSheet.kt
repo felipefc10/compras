@@ -1,5 +1,6 @@
 package pt.felipe.compras.ui
 
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -97,11 +98,15 @@ fun fieldColors() = LocalPalette.current.let { p ->
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, onClose: () -> Unit, onPick: (String) -> Unit) {
+fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, hidden: Boolean, onClose: () -> Unit, onPick: (String) -> Unit) {
     val p = LocalPalette.current
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scroll = rememberScrollState() // kept while the camera is open in the sheet's place
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var scanning by remember(item.id) { mutableStateOf(false) }
+    var codeNote by remember(item.id) { mutableStateOf<String?>(null) }
     var name by remember(item.id) { mutableStateOf(item.name) }
     var qty by remember(item.id) { mutableStateOf(item.qty) }
+    val freeQty = remember(item.id) { item.qty.isNotBlank() && item.qty.trim().toIntOrNull()?.takeIf { it in 1..99 } == null }
     var note by remember(item.id) { mutableStateOf(item.note) }
     var removed by remember { mutableStateOf(false) }
     var merging by remember { mutableStateOf(false) }
@@ -112,24 +117,50 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, onClose: () -
     // Open on the details, not the keyboard (focus would otherwise follow from the field that opened the sheet).
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focusMgr = androidx.compose.ui.platform.LocalFocusManager.current
-    val quiet = quietOpen(item.id)
+    val quiet = quietOpen(item.id to (scanning || hidden)) // again after the camera
 
     AutoSave(name) { v -> val n = v.trim(); if (!removed && n.isNotEmpty() && n != current.name) vm.patch(item.id, mapOf("name" to n, "nameKey" to nameKey(n))) }
     AutoSave(qty) { v -> if (!removed) vm.patch(item.id, mapOf("qty" to v.trim())) }
     AutoSave(note) { v -> if (!removed) vm.patch(item.id, mapOf("note" to v.trim())) }
 
-    ModalBottomSheet(onDismissRequest = onClose, sheetState = state, containerColor = p.surface) {
+    fun scanned(ean: String) {
+        scanning = false
+        val owner = pt.felipe.compras.logic.findByEan(vm.snap.value?.items.orEmpty(), ean, null)?.first
+        if (owner != null && owner.id != item.id) { codeNote = "Este código já é de ${owner.name}. Se são a mesma coisa, junta os dois itens em baixo."; return }
+        vm.linkEan(current, ean)
+        codeNote = "Código ligado. A procurar nas lojas…"
+        scope.launch {
+            val at = vm.assignAsync(item.id, ean).await() // goes on if the sheet closes meanwhile
+            codeNote = if (at.isEmpty()) "Código ligado: da próxima vez basta ler. As lojas online não o encontram."
+            else "Código ligado, com o preço de hoje: ${at.joinToString(", ") { it.name }}."
+        }
+    }
+    if (scanning) BarcodeScanner(onResult = ::scanned, onClose = { scanning = false }, title = "Lê o produto que tens na mão")
+    if (scanning || hidden) return
+
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
+        Box {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().then(quiet.touch)) {
             Box(Modifier.size(1.dp).focusRequester(quiet.sink).focusable())
             Text(
                 item.name.uppercase(), fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = p.ink,
                 modifier = Modifier.padding(horizontal = 16.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(16.dp)) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(scroll).padding(16.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(name, { name = it }, label = { Text("Nome") }, singleLine = true, colors = fieldColors(), modifier = Modifier.weight(1f))
-                    OutlinedTextField(qty, { qty = it }, label = { Text("Quant.") }, singleLine = true, colors = fieldColors(), modifier = Modifier.width(96.dp), placeholder = { Text("1") })
+                    // A quantity in words ("500 g") keeps its field; a plain number has the stepper below.
+                    if (freeQty)
+                        OutlinedTextField(qty, { qty = it }, label = { Text("Quant.") }, singleLine = true, colors = fieldColors(), modifier = Modifier.width(96.dp), placeholder = { Text("1") })
                 }
+                Spacer(Modifier.height(8.dp))
+                if (item.onList && item.inCart) LineStepper("No carrinho", "embalagens", pt.felipe.compras.logic.cartCount(item), { vm.setCartQty(item, it) }, low = 1)
+                else if (pt.felipe.compras.logic.isLow(item)) Text(
+                    "Vais comprar ${pt.felipe.compras.logic.plannedQty(item)}: é o mínimo que queres ter em casa.",
+                    color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp),
+                )
+                else if (!freeQty)
+                    LineStepper("Quantos comprar", "embalagens", qty.trim().toIntOrNull()?.coerceAtLeast(1) ?: 1, { qty = if (it > 1) "$it" else "" }, low = 1)
                 Spacer(Modifier.height(10.dp))
                 CategoryPicker(item.category) { vm.patch(item.id, mapOf("category" to it)) }
                 Spacer(Modifier.height(10.dp))
@@ -148,6 +179,10 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, onClose: () -
                     },
                     color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 10.dp),
                 )
+                // One barcode fills in every online store at once.
+                ScanWide { scanning = true }
+                codeNote?.let { Text(it, color = p.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp)) }
+                Spacer(Modifier.height(10.dp))
                 val best = pt.felipe.compras.logic.bestChoice(item)
                 for (m in markets) MarketRow(vm, item, m, onPick, best?.takeIf { it.first == m.id }?.second)
 
@@ -163,6 +198,8 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, onClose: () -
                 else PrimaryButton("Pôr na lista", modifier = Modifier.weight(1f)) { vm.patch(item.id, mapOf("onList" to true, "inCart" to false, "addedAt" to System.currentTimeMillis())); onClose() }
                 GhostButton("Esquecer item", Modifier.weight(1f), danger = true) { removed = true; vm.forget(item); onClose() }
             }
+        }
+        ToastHost(vm, Modifier.align(Alignment.BottomCenter)) // the undo of what is done in here would be behind this sheet
         }
     }
 }
@@ -233,7 +270,8 @@ private fun MarketRow(vm: AppViewModel, item: Item, m: Market, onPick: (String) 
                 }
             }
         }
-        if (on) Column(Modifier.padding(start = 46.dp, end = 12.dp, bottom = 12.dp)) {
+        // An item for every store has none ticked: a product can still be chosen at each one without tying the item to it.
+        if (on || (item.markets.isEmpty() && (e != null || m.online))) Column(Modifier.padding(start = 46.dp, end = 12.dp, bottom = 12.dp)) {
             if (e?.mode == Mode.CHEAPEST) {
                 Text(
                     "O mais barato por kg/L para “${e.term}”" + (if (e.filter.isNotBlank()) " (${e.filter})" else "") + (e.best?.let { " — agora: ${it.name}" } ?: ""),
@@ -252,8 +290,11 @@ private fun MarketRow(vm: AppViewModel, item: Item, m: Market, onPick: (String) 
                     SmallButton(if (picks.isNotEmpty() || e?.mode == Mode.CHEAPEST) "Mudar produto" else "Escolher produto") { onPick(m.id) }
                 }
                 if (picks.isEmpty() && e?.mode != Mode.CHEAPEST) ManualPrice(e?.manual) { vm.item(item.id)?.let { now -> vm.setManual(now, m.id, it) } }
-                if (picks.isNotEmpty() || e?.mode == Mode.CHEAPEST) TextButton(onClick = { vm.setEntry(item, m.id, null) }) { Text("Esquecer produto") }
+                if (picks.isNotEmpty() || e?.mode == Mode.CHEAPEST) TextButton(onClick = { vm.forgetEntry(item, m) }) { Text("Esquecer produto") }
             }
+            // Without it a bigger pack looks dearer than a smaller one.
+            if (picks.isEmpty() && e?.mode == Mode.PICK && e.manual != null)
+                ManualSize(e.size) { vm.item(item.id)?.let { now -> vm.setManualSize(now, m.id, it) } }
             if (e != null && e.checkedAt > 0) Text("Preço verificado ${ago(e.checkedAt)}", fontSize = 12.sp, color = p.muted, modifier = Modifier.padding(top = 6.dp))
         }
     }
@@ -267,6 +308,17 @@ private fun ManualPrice(initial: Double?, onSave: (Double?) -> Unit) {
         v, { v = it.filter { ch -> ch.isDigit() || ch == ',' || ch == '.' } }, singleLine = true,
         placeholder = { Text("Preço €") }, colors = fieldColors(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.width(120.dp),
+    )
+}
+
+/** What the typed price buys: the pack's weight, or the price per kilo on the label. */
+@Composable
+private fun ManualSize(stored: String, onSave: (String) -> Unit) {
+    var v by remember { mutableStateOf(stored) }
+    AutoSave(v, onSave)
+    OutlinedTextField(
+        v, { v = it.take(16) }, singleLine = true, placeholder = { Text("200 g ou €/kg") }, colors = fieldColors(), modifier = Modifier.padding(top = 8.dp).width(150.dp),
+        supportingText = if (v.isBlank() || stored.isNotBlank()) null else { { Text("Ex.: 200 g ou 16,20 €/kg") } },
     )
 }
 
@@ -288,9 +340,9 @@ fun GhostButton(label: String, modifier: Modifier = Modifier, danger: Boolean = 
     val p = LocalPalette.current
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.height(48.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, p.line, RoundedCornerShape(12.dp))
-            .clickable(role = Role.Button, onClick = onClick),
-    ) { Text(label, color = if (danger) p.danger else p.ink, fontWeight = FontWeight.Bold) }
+        modifier = modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, p.line, RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp),
+    ) { Text(label, color = if (danger) p.danger else p.ink, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
 }
 
 fun ago(t: Long): String {
@@ -313,7 +365,7 @@ private fun StockSection(vm: AppViewModel, item: Item) {
     if (stock == null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Não é controlado em casa.", color = p.muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
-            GhostButton("Controlar em casa", Modifier.width(180.dp)) { vm.track(item) }
+            GhostButton("Controlar em casa") { vm.track(item) }
         }
         return
     }
@@ -324,7 +376,7 @@ private fun StockSection(vm: AppViewModel, item: Item) {
                 Text(label, color = p.ink, fontWeight = FontWeight.Medium)
                 Text(hint, color = p.muted, fontSize = 13.sp)
             }
-            Stepper(n, onChange, label)
+            Stepper(n, onChange, label, max = if (label == "Tenho") 999 else 99)
         }
     }
     // Every brand chosen for this item, in any market, counts in this one number.

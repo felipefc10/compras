@@ -109,4 +109,15 @@ class StockTest {
         val tally = pt.felipe.compras.logic.PutAway()
         assertEquals(1, tally.stored("a")); assertEquals(2, tally.stored("a"))
     }
+
+    @Test fun `a pack taken back leaves the put-away tally as if never read`() {
+        val tally = pt.felipe.compras.logic.PutAway()
+        tally.stored("a") // already counted by the purchase: only confirmed
+        tally.stored("a"); tally.markAdded("a")
+        tally.takeBack("a", wasAdded = true)
+        assertEquals(1, tally.known["a"]); assertEquals(null, tally.added["a"]); assertEquals(1, tally.total)
+        tally.takeBack("a", wasAdded = false)
+        assertEquals(0, tally.total)
+        assertEquals(1, tally.stored("a")) // the next read is the first again
+    }
 }

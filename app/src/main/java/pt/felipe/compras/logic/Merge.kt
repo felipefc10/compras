@@ -52,7 +52,7 @@ fun coreWords(text: String, brand: String = ""): List<String> {
 
 /** A generic item name for a product: "Queijo Emmental Fatias Continente 200g" -> "Queijo emmental fatias". */
 fun genericName(productName: String, brand: String = ""): String {
-    val w = coreWords(productName, brand).take(3)
+    val w = coreWords(productName, brand).take(3).dropLastWhile { it == "sem" } // "Queijo flamengo sem [lactose]"
     if (w.isEmpty()) return productName.trim()
     return w.joinToString(" ").replaceFirstChar { it.uppercase() }
 }
@@ -107,7 +107,8 @@ private fun mergeEntry(a: MarketEntry?, b: MarketEntry?): MarketEntry? {
     if (a.mode == Mode.CHEAPEST) return a
     if (b.mode == Mode.CHEAPEST && a.picks.isEmpty()) return b
     val picks = (a.picks + b.picks).distinctBy { it.id.ifBlank { it.name } }
-    return a.copy(picks = picks, manual = a.manual ?: b.manual, checkedAt = minOf(a.checkedAt, b.checkedAt))
+    val typed = if (a.manual != null) a else b // the price and what it buys go together
+    return a.copy(picks = picks, manual = typed.manual, size = typed.size, checkedAt = minOf(a.checkedAt, b.checkedAt))
 }
 
 /**

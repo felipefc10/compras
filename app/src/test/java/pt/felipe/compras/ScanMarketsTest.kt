@@ -9,6 +9,7 @@ import pt.felipe.compras.data.MarketEntry
 import pt.felipe.compras.data.Product
 import pt.felipe.compras.data.nameKey
 import pt.felipe.compras.logic.findItems
+import pt.felipe.compras.logic.marketsWith
 import pt.felipe.compras.logic.packSize
 import pt.felipe.compras.logic.productAt
 import pt.felipe.compras.logic.sameProduct
@@ -122,6 +123,11 @@ class ScanMarketsTest {
         assertNull(productAt(api, "continente", ean, president))
     }
 
+    @Test fun `a barcode known by a foreign name is still the product of the same brand`() = runTest {
+        val api = Fake(mapOf("continente" to listOf(Product(id = "m", name = "Maionese Top Down", brand = "Heinz", price = 2.5))))
+        assertEquals("m", productAt(api, "continente", "87157932", Product(id = "87157932", name = "Heinz mayonesa", brand = "Heinz"))?.id)
+    }
+
     @Test fun `a short barcode is the same with or without leading zeros`() {
         val nutella = Item(id = "n", name = "Nutella", nameKey = "nutella", products = mapOf("continente" to MarketEntry(picks = listOf(Product(id = "p", name = "Nutella", ean = "0000080177173")))))
         val cola = Item(id = "c", name = "Cola", nameKey = "cola", eans = listOf("049000050103"))
@@ -140,6 +146,18 @@ class ScanMarketsTest {
         assertEquals(listOf("Leite meio gordo"), findItems(items, "uht").map { it.name })
         assertEquals(listOf("Açúcar"), findItems(items, "ACUCAR").map { it.name })
         assertEquals(3, findItems(items, "  ").size)
+    }
+
+    @Test fun `the item called just that comes before longer names on the list`() {
+        fun item(name: String, onList: Boolean) = Item(id = name, name = name, nameKey = nameKey(name), onList = onList)
+        val items = listOf(item("Arroz de leite", true), item("Leite de coco", true), item("Leite", false))
+        assertEquals(listOf("Leite", "Leite de coco", "Arroz de leite"), findItems(items, "leite").map { it.name })
+    }
+
+    @Test fun `an item for every store stays in every store when a product is found at one`() {
+        val item = Item(id = "a", name = "Arroz", nameKey = "arroz")
+        assertEquals(emptyList<String>(), marketsWith(item, listOf("auchan")))
+        assertEquals(listOf("lidl", "auchan"), marketsWith(item.copy(markets = listOf("lidl")), listOf("auchan", "lidl")))
     }
 
     @Test fun `a pack that stays in view is one scan`() {

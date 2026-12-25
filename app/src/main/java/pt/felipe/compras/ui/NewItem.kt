@@ -1,5 +1,6 @@
 package pt.felipe.compras.ui
 
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -94,10 +95,21 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
     var have by remember { mutableIntStateOf(0) }
     var min by remember { mutableIntStateOf(if (forStock) 1 else 0) }
 
+    // The product is in your hand: its barcode chooses it, and stays linked to the new item.
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var scanning by remember { mutableStateOf(false) }
+    var code by remember { mutableStateOf("") }
+    var hand by remember { mutableStateOf<Product?>(null) }
+    var known by remember { mutableStateOf<Product?>(null) }
+    var note by remember { mutableStateOf<String?>(null) }
+
+    /** Another product is chosen than the one in your hand. */
+    fun otherPicked() = (choice as? Choice.Pick)?.let { it.product.id != hand?.id } == true
+
     // Open on the results, not the keyboard: the name is already typed.
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    val quiet = quietOpen(Unit)
+    val quiet = quietOpen(scanning)
 
     // Search after typing stops, and whenever the market changes.
     LaunchedEffect(name, searchAt) {
@@ -107,17 +119,45 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
         loading = true; error = null
         val r = runCatching { vm.stores.search(m.id, name.trim()) }
         (r.exceptionOrNull() as? kotlinx.coroutines.CancellationException)?.let { throw it } // typing again is not an error
-        r.onSuccess { results = it; if (choice is Choice.Pick) choice = Choice.NameOnly }
+        r.onSuccess { results = it; if (otherPicked()) choice = Choice.NameOnly }
             .onFailure { error = "Não foi possível pesquisar no ${m.name}." }
         loading = false
     }
 
+    fun look(ean: String) {
+        code = ean; hand = null; known = null
+        if (choice is Choice.Pick) choice = Choice.NameOnly
+        pt.felipe.compras.logic.findByEan(items, ean, null)?.first?.let { have ->
+            // Adding goes to that item, which has the code already; a name typed after this is another item, without it.
+            code = ""; name = have.name; category = have.category
+            note = "Este código já é de ${have.name}."
+            return
+        }
+        note = "A procurar o código $ean…"
+        val m = searchAt
+        scope.launch {
+            val (here, what) = if (m != null) vm.productFor(ean, m) else null to runCatching { vm.stores.byBarcode(null, ean) }.getOrNull()
+            if (code != ean) return@launch // another one scanned meanwhile
+            known = what
+            if (here != null) { hand = here; choice = Choice.Pick(here); note = "É este. Já está escolhido." }
+            else note = (what?.let { "É ${it.name}. " } ?: "") + (if (m != null) "O ${m.name} não encontra este código, mas fica" else "O código fica") + " ligado ao item."
+        }
+    }
+    if (scanning) {
+        BarcodeScanner(onResult = { scanning = false; look(it) }, onClose = { scanning = false }, title = "Lê o produto que tens na mão")
+        return
+    }
+
     fun confirm() {
         if (name.isBlank()) return
+        // Another product chosen after the one in your hand: the code isn't its.
+        val ean = if (hand != null && otherPicked()) "" else code
         val id = vm.createItem(
             name = name, category = category, choice = choice, at = searchAt, results = results.orEmpty(),
-            qty = qty, onList = !forStock, stock = if (forStock) have else null, min = if (forStock) min else 0,
+            qty = qty, onList = !forStock, stock = if (forStock) have else null, min = if (forStock) min else 0, ean = ean,
         )
+        // As with any code linked: the product is found at the other stores too.
+        if (ean.isNotBlank()) vm.assignMarkets(id, ean, known, except = if (choice is Choice.Pick) searchAt?.id else null)
         onDone(id)
     }
 
@@ -132,6 +172,8 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
                     keyboardActions = KeyboardActions(onSearch = { }),
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                 )
+                Box(Modifier.padding(top = 8.dp)) { ScanWide { scanning = true } }
+                note?.let { Text(it, color = if (hand != null) p.ok else p.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp)) }
                 // "Emmental Président" when you already have "Queijo emmental": offer to make it another brand of that.
                 val same = remember(name, items) {
                     items.firstOrNull { it.nameKey == pt.felipe.compras.data.nameKey(name) }
@@ -157,7 +199,7 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
                 if (online.isNotEmpty()) {
                     Text("Que produto?", color = p.ink, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (m in online) MarketChip(m, m.id == searchAt?.id) { if (searchAt?.id != m.id) { searchAt = m; results = null; choice = Choice.NameOnly } }
+                        for (m in online) MarketChip(m, m.id == searchAt?.id) { if (searchAt?.id != m.id) { searchAt = m; results = null; choice = Choice.NameOnly; hand = null; if (code.isNotBlank()) look(code) } }
                     }
                 }
             }
@@ -176,9 +218,9 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
                 when {
                     loading && results == null -> item(key = "loading") { Hint("A pesquisar no ${searchAt?.name}…") }
                     error != null -> item(key = "error") { Hint(error!!, p.danger) }
-                    results?.isEmpty() == true -> item(key = "none") { Hint("Nada encontrado para “$name”. Experimenta outro nome.") }
+                    results?.isEmpty() == true && hand == null -> item(key = "none") { Hint("Nada encontrado para “$name”. Experimenta outro nome.") }
                 }
-                items(results.orEmpty(), key = { "r-" + it.id }) { r ->
+                items(listOfNotNull(hand) + results.orEmpty().filter { it.id != hand?.id }, key = { "r-" + it.id }) { r ->
                     val sel = (choice as? Choice.Pick)?.product?.id == r.id
                     ProductRow(r, sel) { choice = if (sel) Choice.NameOnly else Choice.Pick(r) }
                 }
@@ -186,7 +228,7 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
             HorizontalDivider(color = p.line)
             Column(Modifier.padding(16.dp)) {
                 if (forStock) {
-                    LineStepper("Tenho", "embalagens em casa", have, { have = it })
+                    LineStepper("Tenho", "embalagens em casa", have, { have = it }, max = 999)
                     LineStepper("Mínimo", "abaixo disto vai para a lista", min, { min = it })
                 } else LineStepper("Quantos?", "embalagens a comprar", qty, { qty = it }, low = 1)
                 Spacer(Modifier.height(10.dp))
@@ -205,14 +247,14 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
 }
 
 @Composable
-private fun LineStepper(label: String, hint: String, n: Int, onChange: (Int) -> Unit, low: Int = 0) {
+fun LineStepper(label: String, hint: String, n: Int, onChange: (Int) -> Unit, low: Int = 0, max: Int = 99) {
     val p = LocalPalette.current
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(label, color = p.ink, fontWeight = FontWeight.Medium)
             Text(hint, color = p.muted, fontSize = 13.sp)
         }
-        Stepper(n, onChange, label, min = low)
+        Stepper(n, onChange, label, min = low, max = max)
     }
 }
 

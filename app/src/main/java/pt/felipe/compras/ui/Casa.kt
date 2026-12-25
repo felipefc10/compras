@@ -55,7 +55,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -86,6 +85,7 @@ import pt.felipe.compras.logic.shelves
 import androidx.compose.runtime.key
 
 /** What's at home: low items first, then by category, each with − count +. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun CasaPane(
     vm: AppViewModel, snap: Snapshot, modifier: Modifier, onOpen: (String) -> Unit, onNew: (String, Boolean) -> Unit,
@@ -130,7 +130,10 @@ fun CasaPane(
                                 },
                                 color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp),
                             )
-                            Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            androidx.compose.foundation.layout.FlowRow(
+                                Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlineAction(Icons.Rounded.QrCodeScanner, "Gastei", onScan)
                                 OutlineAction(Icons.Rounded.QrCodeScanner, "Arrumar compras", onPutAway)
                                 OutlineAction(Icons.Rounded.ReceiptLong, "Ler talão", onReceipt)
                             }
@@ -160,9 +163,9 @@ fun CasaPane(
                             "Juntos contam como um só: ${(keep.stock ?: 0) + (other.stock ?: 0)} em casa, com as marcas de ambos.",
                             color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PrimaryButton("Juntar em ${keep.name}", small = true) { vm.merge(keep, other) }
-                            GhostButton("São diferentes", Modifier.width(150.dp)) { vm.notSame(keep, other) }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PrimaryButton("Juntar em ${keep.name}", modifier = Modifier.fillMaxWidth()) { vm.merge(keep, other) }
+                            GhostButton("São diferentes", Modifier.fillMaxWidth()) { vm.notSame(keep, other) }
                         }
                     }
                 }
@@ -212,7 +215,7 @@ private fun StockRow(item: Item, onMinus: () -> Unit, onPlus: () -> Unit, onOpen
     val n = item.stock ?: 0
     val low = isLow(item)
     var fixing by remember { mutableStateOf(false) }
-    if (fixing) CountDialog(item.name, n, onDismiss = { fixing = false }) { onSet(it); fixing = false }
+    if (fixing) NumberDialog("Quantos ${item.name} tens?", "Corrige o número em casa.", n, 0..999, onDismiss = { fixing = false }) { onSet(it); fixing = false }
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).clickable(onClick = onOpen).padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 8.dp)) {
             Text(item.name, fontSize = 17.sp, fontWeight = FontWeight.Medium, color = p.ink)
@@ -237,35 +240,6 @@ private fun StockRow(item: Item, onMinus: () -> Unit, onPlus: () -> Unit, onOpen
         )
         RoundButton("+", enabled = true, label = "Mais 1 ${item.name}", onClick = onPlus)
     }
-}
-
-/** "Quantos tens mesmo?" — type the real count. */
-@Composable
-private fun CountDialog(name: String, current: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
-    val p = LocalPalette.current
-    // Starts with the old number selected, so typing replaces it.
-    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(current.toString(), androidx.compose.ui.text.TextRange(0, current.toString().length))) }
-    val text = field.text
-    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
-    androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    val value = text.toIntOrNull()?.takeIf { it in 0..999 }
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Quantos $name tens?") },
-        text = {
-            Column {
-                Text("Corrige o número em casa.", color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
-                androidx.compose.material3.OutlinedTextField(
-                    field, { v -> field = v.copy(text = v.text.filter(Char::isDigit).take(3)) }, singleLine = true, colors = fieldColors(),
-                    keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { value?.let(onSave) }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Quantidade em casa" },
-                )
-            }
-        },
-        confirmButton = { androidx.compose.material3.TextButton(onClick = { value?.let(onSave) }, enabled = value != null) { Text("Guardar") } },
-        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancelar") } },
-    )
 }
 
 /** Count against the minimum at a glance: filled = have, outlined = needed to reach the minimum. */
@@ -382,7 +356,7 @@ fun FinishedSheet(vm: AppViewModel, lines: List<Restock>, market: Market?, onRec
     val total = remember(lines) { cartTotal(lines.map { it.item }, market?.id) }
     val tracked = lines.filter { it.after != null }
     val others = lines.size - tracked.size
-    ModalBottomSheet(onDismissRequest = vm::closeFinished, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
+    ModalBottomSheet(onDismissRequest = { vm.closeFinished() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             Text("COMPRAS TERMINADAS", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = p.ink)
             Text(

@@ -23,6 +23,8 @@ data class Price(
     val promo: Boolean = false,
     val manual: Boolean = false,
     val market: String? = null,
+    /** Pack size of a typed or receipt price ("200 g"), when known. */
+    val size: String = "",
 )
 
 /** Best price for an item at one market. A chosen product wins over a typed price. */
@@ -36,7 +38,7 @@ fun priceAt(item: Item, marketId: String): Price? {
         val best = candidates.minBy { it.price!! }
         return Price(best.price!!, best.unitPrice, best.unit, best, best.promo)
     }
-    return e.manual?.let { Price(it, manual = true) }
+    return e.manual?.let { Price(it, manual = true, size = e.size) }
 }
 
 /** A price per kg, L or unit ([unit] is "kg", "L" or "un"), so different pack sizes can be compared. */
@@ -66,7 +68,34 @@ fun perUnit(price: Double, unitPrice: Double?, unit: String?, size: String = "",
     }
 }
 
-fun perUnit(p: Price): PerUnit? = perUnit(p.price, p.unitPrice, p.unit, p.product?.size.orEmpty(), p.product?.name.orEmpty())
+fun perUnit(p: Price): PerUnit? = perUnit(p.price, p.unitPrice, p.unit, p.product?.size ?: p.size, p.product?.name.orEmpty())
+
+private const val LOOSE = " (a peso)"
+
+/** A new price for a pack: the weight of the last loose bag says nothing about it. */
+fun packPriced(e: MarketEntry, price: Double?): MarketEntry = e.copy(manual = price, size = if (e.size.endsWith(LOOSE)) "" else e.size)
+
+/** A loose bag that cost [price] at [perKg]: its weight keeps the price per kilo. */
+fun loosePriced(e: MarketEntry, price: Double, perKg: Double): MarketEntry =
+    e.copy(manual = price, size = amount(price / perKg * 1000) + " g" + LOOSE)
+
+/** What a typed price buys: "200 g" is the pack's size, "17,60" the price per kilo on the label, which tells the size. */
+fun withSize(e: MarketEntry, typed: String): MarketEntry {
+    val label = Regex("""(?i)^€?\s*(\d+(?:[.,]\d+)?)\s*€?\s*(?:/\s*(kg|l|un))?$""").find(typed.trim())
+    val per = label?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it > 0 }
+    val size = when {
+        per != null && e.manual != null -> {
+            val n = e.manual / per
+            when (label.groupValues[2].lowercase()) { "un" -> amount(n) + " un"; "l" -> amount(n * 1000) + " ml"; else -> amount(n * 1000) + " g" }
+        }
+        packSize(typed)?.let { it.first > 0 } == true -> typed.trim()
+        else -> ""
+    }
+    return e.copy(size = size)
+}
+
+private fun amount(n: Double) = (round(n * 10) / 10).toString().removeSuffix(".0").replace('.', ',')
+
 fun perUnit(p: Product): PerUnit? = p.price?.let { perUnit(it, p.unitPrice, p.unit, p.size, p.name) }
 
 /** [index] = the cheapest option; [perUnitWins] = it was picked by €/kg (or L, un) and is not the lowest shelf price. */
@@ -387,6 +416,12 @@ class PutAway(private val gapMs: Long = 1500) {
     }
     /** Packs scanned so far for this item in this session (1 for the first scan). */
     fun stored(itemId: String): Int { val n = (known[itemId] ?: 0) + 1; known[itemId] = n; return n }
+    /** One pack less of this item: it was read by mistake. [wasAdded] = that pack had been added, not just confirmed. */
+    fun takeBack(itemId: String, wasAdded: Boolean) {
+        fun less(m: MutableMap<String, Int>) { val n = (m[itemId] ?: 0) - 1; if (n > 0) m[itemId] = n else m.remove(itemId) }
+        less(known)
+        if (wasAdded) less(added)
+    }
     fun unknownScan(ean: String) { unknown[ean] = (unknown[ean] ?: 0) + 1 }
     val total get() = known.values.sum() + unknown.values.sum()
 }
@@ -431,7 +466,9 @@ suspend fun productAt(api: StoreApi, store: String, ean: String, known: Product?
         val codes = listOf(ean, ean.padStart(13, '0'), ean.trimStart('0')).distinct()
         val hit = codes.firstNotNullOfOrNull { api.search(store, it).firstOrNull() } ?: return null
         // A search that doesn't know the code may answer with something else entirely.
-        val fits = known == null || coreWords(hit.name, hit.brand).any { it in coreWords(known.name, known.brand) }
+        // The brand is enough: the name may be in another language ("Heinz mayonesa" for "Maionese Heinz").
+        val fits = known == null || coreWords(hit.name, hit.brand).any { it in coreWords(known.name, known.brand) } ||
+            nameKey(hit.brand).split(" ").any { it.length > 2 && it in nameKey(known.brand).split(" ") }
         return if (fits) hit.copy(ean = ean) else null
     }
     known ?: return null
@@ -470,14 +507,25 @@ fun savedAt(items: List<Item>, store: String, ean: String, known: Product?): Pro
     return same.singleOrNull()
 }
 
-/** Items whose name, learned receipt names or chosen products (name or brand) have every word of [query]. */
+/** The item's markets once it is also sold at [ids]. None chosen means it shows in every store, and it stays so. */
+fun marketsWith(item: Item, ids: List<String>): List<String> =
+    if (item.markets.isEmpty()) emptyList() else (item.markets + ids).distinct()
+
+/**
+ * Items whose name, learned receipt names or chosen products (name or brand) have every word of [query]: the item
+ * called just that first, then names starting with it, then what's on the list and what was bought last.
+ */
 fun findItems(items: List<Item>, query: String): List<Item> {
-    val words = nameKey(query).split(" ").filter { it.isNotEmpty() }
+    val key = nameKey(query)
+    val words = key.split(" ").filter { it.isNotEmpty() }
     if (words.isEmpty()) return items
     return items.filter { item ->
         val text = (listOf(item.nameKey) + item.aliases + item.products.values.flatMap { e -> e.picks.map { nameKey(it.name + " " + it.brand) } }).joinToString(" ")
         words.all { it in text }
-    }
+    }.sortedWith(
+        compareByDescending<Item> { it.nameKey == key }.thenByDescending { it.nameKey.startsWith(key) }
+            .thenByDescending { it.onList }.thenByDescending { it.lastBought },
+    )
 }
 
 /** "1,80 €/kg" */
