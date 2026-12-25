@@ -373,7 +373,7 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
 
     pricing?.let { i ->
         val r = rows[i]
-        EachPriceDialog(byId[r.itemId]?.name ?: r.text, r.each, r.qty, r.weighed, onDismiss = { pricing = null }) { r.typeEach(it); pricing = null; touch() }
+        EachPriceDialog(r.itemId?.let(byId::get)?.name ?: r.text, r.each, r.qty, r.weighed, onDismiss = { pricing = null }) { r.typeEach(it); pricing = null; touch() }
     }
     choosing?.let { i ->
         ChooseItemDialog(rows[i].text, items, onCreate = vm::createFromReceipt, onDismiss = { choosing = null }) { picked ->
