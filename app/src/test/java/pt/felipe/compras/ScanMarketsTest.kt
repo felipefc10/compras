@@ -123,6 +123,11 @@ class ScanMarketsTest {
         assertNull(productAt(api, "continente", ean, president))
     }
 
+    @Test fun `a barcode known by a foreign name is still the product of the same brand`() = runTest {
+        val api = Fake(mapOf("continente" to listOf(Product(id = "m", name = "Maionese Top Down", brand = "Heinz", price = 2.5))))
+        assertEquals("m", productAt(api, "continente", "87157932", Product(id = "87157932", name = "Heinz mayonesa", brand = "Heinz"))?.id)
+    }
+
     @Test fun `a short barcode is the same with or without leading zeros`() {
         val nutella = Item(id = "n", name = "Nutella", nameKey = "nutella", products = mapOf("continente" to MarketEntry(picks = listOf(Product(id = "p", name = "Nutella", ean = "0000080177173")))))
         val cola = Item(id = "c", name = "Cola", nameKey = "cola", eans = listOf("049000050103"))

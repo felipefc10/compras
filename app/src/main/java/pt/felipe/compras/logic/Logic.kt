@@ -437,7 +437,9 @@ suspend fun productAt(api: StoreApi, store: String, ean: String, known: Product?
         val codes = listOf(ean, ean.padStart(13, '0'), ean.trimStart('0')).distinct()
         val hit = codes.firstNotNullOfOrNull { api.search(store, it).firstOrNull() } ?: return null
         // A search that doesn't know the code may answer with something else entirely.
-        val fits = known == null || coreWords(hit.name, hit.brand).any { it in coreWords(known.name, known.brand) }
+        // The brand is enough: the name may be in another language ("Heinz mayonesa" for "Maionese Heinz").
+        val fits = known == null || coreWords(hit.name, hit.brand).any { it in coreWords(known.name, known.brand) } ||
+            nameKey(hit.brand).split(" ").any { it.length > 2 && it in nameKey(known.brand).split(" ") }
         return if (fits) hit.copy(ean = ean) else null
     }
     known ?: return null
