@@ -853,7 +853,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         // A receipt name now given to another item is forgotten by the item that had learned it, so it isn't matched there again.
         val unlearn = items().filter { it.id !in byItem }.mapNotNull { other ->
-            val keep = other.aliases.filter { learned[it] == null }
+            val keep = other.aliases.filter { learned[it] == null && learned[pt.felipe.compras.logic.receiptName(it)] == null }
             if (keep.size == other.aliases.size) null else other.id to mapOf<String, Any?>("aliases" to keep)
         }
         if (patches.isNotEmpty()) repo.patchMany(id, patches + unlearn)

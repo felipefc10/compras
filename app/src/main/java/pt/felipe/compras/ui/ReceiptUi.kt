@@ -91,11 +91,11 @@ suspend fun ocrRows(ctx: Context, uri: Uri): List<String> {
         ?: return ocrRows(kotlinx.coroutines.withContext(Default) { InputImage.fromFilePath(ctx, uri) })
     try {
         val first = ocrRows(InputImage.fromBitmap(bmp, 0))
-        val r1 = parseReceipt(first)
+        val r1 = kotlinx.coroutines.withContext(Default) { parseReceipt(first) }
         if (addsUp(r1) && r1.doubts == 0) return first
         val sharp = kotlinx.coroutines.withContext(Default) { pt.felipe.compras.data.Photos.contrast(bmp) }
         val second = try { ocrRows(InputImage.fromBitmap(sharp, 0)) } finally { sharp.recycle() }
-        val r2 = parseReceipt(second)
+        val r2 = kotlinx.coroutines.withContext(Default) { parseReceipt(second) }
         return when {
             addsUp(r1) != addsUp(r2) -> if (addsUp(r2)) second else first
             r2.doubts != r1.doubts -> if (r2.doubts < r1.doubts) second else first
@@ -106,11 +106,15 @@ suspend fun ocrRows(ctx: Context, uri: Uri): List<String> {
 }
 
 suspend fun ocrRows(image: InputImage): List<String> {
-    val text = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image).await()
-    return pt.felipe.compras.logic.receiptRows(text.textBlocks.flatMap { it.lines }.mapNotNull { l ->
+    // Cancelling waits for the reader to finish: the photo must not be freed while it is being read.
+    val text = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image).await()
+    }
+    val pieces = text.textBlocks.flatMap { it.lines }.mapNotNull { l ->
         val c = l.cornerPoints?.takeIf { it.size == 4 } ?: return@mapNotNull null
         pt.felipe.compras.logic.ReceiptPiece(l.text, c.flatMap { listOf(it.x.toDouble(), it.y.toDouble()) })
-    })
+    }
+    return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { pt.felipe.compras.logic.receiptRows(pieces) }
 }
 
 /**
@@ -258,12 +262,15 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = {
         if (it == androidx.compose.material3.SheetValue.Hidden && touched) { leaving = true; false } else true
     })
+    val scope = rememberCoroutineScope()
+    // The back button has already slid the sheet away when it asks: bring it back.
+    fun stay() { leaving = false; scope.launch { sheet.show() } }
     if (leaving) AlertDialog(
-        onDismissRequest = { leaving = false },
+        onDismissRequest = { stay() },
         title = { Text("Sair sem aplicar?") },
         text = { Text("As correções que fizeste neste talão perdem-se.") },
         confirmButton = { TextButton(onClick = { leaving = false; onClose(emptyList()) }) { Text("Sair") } },
-        dismissButton = { TextButton(onClick = { leaving = false }) { Text("Continuar") } },
+        dismissButton = { TextButton(onClick = { stay() }) { Text("Continuar") } },
     )
 
     ModalBottomSheet(onDismissRequest = { if (touched) leaving = true else onClose(emptyList()) }, sheetState = sheet, containerColor = p.surface) {

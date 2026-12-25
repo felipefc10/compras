@@ -79,4 +79,42 @@ class ReceiptRowsTest {
         assertEquals("Sumo", m[2].item!!.name); assertEquals(Match.LEARNED, m[2].how)
         assertEquals("Massa", m[0].item!!.name); assertEquals(Match.GUESS, m[0].how); assertEquals(false, m[0].tick)
     }
+
+    @Test fun `sizes in a learned name are part of it`() {
+        fun item(name: String, vararg learned: String) = Item(name, name, nameKey(name), aliases = learned.toList())
+        fun match(row: String, vararg items: Item) = matchReceipt(parseReceipt(listOf("CONTINENTE", "(C) $row  5,00", "TOTAL A PAGAR  5,00")), items.toList())[0]
+        val t4 = item("Tamanho quatro", "fraldas marca 4 54"); val t5 = item("Tamanho cinco", "fraldas marca 5 44")
+        assertEquals("Tamanho cinco", match("FRALDAS MARCA 5 44", t4, t5).let { assertEquals(Match.LEARNED, it.how); it.item!!.name })
+        assertEquals(Match.NONE, match("FRALDAS MARCA 5 44", t4).how)
+        assertEquals("the exact name wins over an old one", "Queijo", match("Q FATIADO", item("Manteiga", "4 q fatiado 1 95"), item("Queijo", "q fatiado")).item!!.name)
+    }
+
+    @Test fun `another store with the same column titles is not mercadona`() {
+        val r = parseReceipt(listOf("LOJA NOVA VISEU", "Descricao  Qtd  P. Unit  Valor", "7 UP LIMAO  1,50", "LEITE MEIO GORDO 1L  0,89", "TOTAL  2,39"))
+        assertEquals(null, r.store)
+        assertEquals(listOf(1.50, 0.89), r.lines.map { it.price })
+    }
+
+    @Test fun `a size is not a price that lost its comma`() {
+        val r = parseReceipt(listOf("AUCHAN", "I2 PAO DE FORMA  1,00", "I2 ARROZ AGULHA  500", "TOTAL PAGO  2,20"))
+        assertEquals(listOf(1.00, 1.20), r.lines.map { it.price })
+        assertTrue("the worked out price is flagged", r.doubts > 0)
+    }
+
+    @Test fun `a discount in brackets that was only for information is put back`() {
+        val r = parseReceipt(listOf("CONTINENTE", "(C) CAFE MOIDO  3,00", "Poupanca  (1,00)", "(C) ARROZ  1,00", "TOTAL A PAGAR  4,00"))
+        assertEquals(listOf(3.00, 1.00), r.lines.map { it.price })
+        val s = parseReceipt(listOf("CONTINENTE", "(C) CAFE MOIDO  3,00", "(C) MACA GALA (1,99)", "(C) ARROZ  1,00", "TOTAL A PAGAR  4,00"))
+        assertEquals(3.00, s.lines[0].price, 0.001)
+    }
+
+    @Test fun `pingo doce invoices without tax letters raise no doubt`() {
+        val r = parseReceipt(listOf("PINGO DOCE", "QUEIJO FATIAS 200G  2,19", "LEITE MEIO GORDO 1L", "6 X 0,86  5,16", "TOTAL  7,35"))
+        assertTrue(addsUp(r)); assertEquals(0, r.doubts)
+    }
+
+    @Test fun `a promotion about a purchase does not end the receipt`() {
+        val r = parseReceipt(listOf("CONTINENTE", "(C) SACO COMPRA  0,10", "Compra 5,00 EUR para ganhar", "(C) ARROZ  1,00", "TOTAL A PAGAR  1,10"))
+        assertEquals(2, r.lines.size); assertEquals(1.10, r.total!!, 0.001)
+    }
 }

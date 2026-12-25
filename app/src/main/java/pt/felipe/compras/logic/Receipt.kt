@@ -51,8 +51,10 @@ private val WEIGHED_ROW = Regex("""^(\d{1,2}[.,]\d{3})\s*kg\s+(\d{1,4}[.,]\d{2})
 private val NAME_QTY = Regex("""^(.*?\p{L}.*?)(\s+)(\d{1,2}|\d{1,2}[.,]\d{3}(?:\s*kg)?)\s*[xX×]\s*(\d{1,4}[.,]\d{2})(?:\s*(?:€|EUR)?(?:\s*/\s*kg)?\s+(\d{1,4}[.,]\d{2})\s*[A-Z]?)?$""")
 /** A discount in brackets: "Poupança Imediata  (0,40)". */
 private val BRACKETS = Regex("""\((\d{1,4}[.,]\d{2})\)\s*$""")
-private val NO_COMMA = Regex("""\s{2,}(\d{1,2})(\d{2})(\s*[A-Z])?$""")
-private val CARD_SLIP = Regex("""^compra\s+(\d{1,4}[.,]\d{2})\s*(?:€|EUR)""", RegexOption.IGNORE_CASE)
+/** A price without its comma, with the tax letter if any. Not a size: "ARROZ  500 G". */
+private val NO_COMMA = Regex("""\s{2,}(\d{1,2})(\d{2})(\s*[A-FHI])?$""")
+/** The card slip's own row, "Compra 70,06 EUR", not a promotion that goes on in words ("Compra 5,00 EUR para ganhar"). */
+private val CARD_SLIP = Regex("""^compra\s+(\d{1,4}[.,]\d{2})\s*(?:€|EUR)(?!.*\p{L}{3})""", RegexOption.IGNORE_CASE)
 private val DISCOUNT = listOf("desconto", "poupanca", "promocao", "oferta", "desc ")
 private val STORES = listOf(
     "continente" to listOf("continente", "modelo continente", "sonae"),
@@ -106,6 +108,14 @@ private fun lettersO(name: String): String =
  * already had it taken off (Continente prints "POUPANCA 1,00" under a price that is already the reduced one).
  */
 fun parseReceipt(rows: List<String>): Receipt {
+    // Prices that lost their comma are put right only if the receipt then adds up; otherwise they may be sizes.
+    val (repaired, repairs) = readRows(rows, repair = true)
+    if (repairs == 0 || addsUp(repaired)) return repaired
+    return readRows(rows, repair = false).first.takeIf(::addsUp) ?: repaired.copy(doubts = repaired.doubts + repairs)
+}
+
+/** One reading of the rows, and how many prices got their comma back ([repair]). */
+private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
     val clean = rows.map {
         it.replace('\t', ' ')
             .replace(Regex("""(\d)\s*([.,])\s+(\d{2})(?!\d)"""), "$1$2$3") // OCR reads "0,89" as "0, 89"
@@ -122,7 +132,9 @@ fun parseReceipt(rows: List<String>): Receipt {
         ?: STORES.firstOrNull { (_, keys) -> keys.any { all.contains(" $it ") } }?.first
         ?: clean.firstNotNullOfOrNull { row -> COMPANY_NIF.entries.firstOrNull { it.key in row.replace(" ", "") }?.value }
         ?: if (clean.any { nameKey(it).startsWith("itm ") || it.contains("Art., COM TOTAL DE") }) "intermarche"
-        else if (clean.any { val k = nameKey(it); k.contains("descricao") && k.contains("p unit") }) "mercadona" else null
+        // Mercadona's column titles, over rows that start with their packs and end with the tax letter.
+        else if (clean.any { val k = nameKey(it); k.contains("descricao") && k.contains("p unit") && !k.contains("qtd") && !k.contains("quant") } &&
+            clean.count { COUNTED.containsMatchIn(it) && it.last().isUpperCase() } >= 2) "mercadona" else null
     // How this store starts a product row: one without a price lost it to the camera.
     val coded = when (store) { "auchan" -> AUCHAN_CODE; "pingodoce" -> PINGO_CODE; "mercadona" -> COUNTED_START; else -> null }
     fun plain(name: String): String = when (store) {
@@ -144,6 +156,9 @@ fun parseReceipt(rows: List<String>): Receipt {
     val unpriced = mutableListOf<String>() // product rows whose price the camera missed
     var agree = 0
     var doubts = 0
+    var repairs = 0
+    var codedRows = 0 // priced rows that start the way this store prints them, and those that don't
+    var uncodedRows = 0
     var listed = store != "mercadona" // Mercadona's products start after its "Descrição  P. Unit  Valor" row
     if (store == "mercadona" && clean.none { nameKey(it).contains("p unit") || nameKey(it).startsWith("descri") }) listed = true
     /** One product line whose packs and unit price were both printed. */
@@ -158,9 +173,11 @@ fun parseReceipt(rows: List<String>): Receipt {
 
     for (printed in clean) {
         // A product's price that lost its comma to the camera: "1 QUEIJO PADANO  352 B" is 3,52.
-        val row = if (coded != null && !ended && coded.containsMatchIn(printed)) NO_COMMA.replace(printed, "  $1,$2$3") else printed
+        val row = if (repair && coded != null && !ended && coded.containsMatchIn(printed)) NO_COMMA.replace(printed, "  $1,$2$3") else printed
+        if (row != printed) repairs++
         val k = nameKey(lettersO(row))
-        val off = BRACKETS.find(row)?.groupValues?.get(1)?.let(::num)
+        val discount = DISCOUNT.any { k.startsWith(it) }
+        val off = BRACKETS.find(row)?.takeIf { discount || store == "pingodoce" && !PINGO_CODE.containsMatchIn(row) }?.groupValues?.get(1)?.let(::num)
         val price = off?.let { -it } ?: PRICE_END.find(row)?.groupValues?.get(1)?.let(::num)
         if (!listed) { if (k.contains("p unit") || k.startsWith("descri")) listed = true; continue }
         CARD_SLIP.find(row)?.let { paid += num(it.groupValues[1]); ended = true }
@@ -184,9 +201,9 @@ fun parseReceipt(rows: List<String>): Receipt {
             if (amount != null) { paid += amount; ended = true; continue }
         }
         if (ended) continue
-        if (price != null && (price < 0 || DISCOUNT.any { k.startsWith(it) })) {
+        if (price != null && (price < 0 || discount)) {
             val last = out.lastOrNull() ?: continue
-            if (price > 0) taken[out.lastIndex] = (taken[out.lastIndex] ?: 0.0) + price
+            if (price > 0 || off != null) taken[out.lastIndex] = (taken[out.lastIndex] ?: 0.0) + kotlin.math.abs(price)
             alt.remove(out.lastIndex) // packs x price no longer describes a discounted line
             val p = r2(last.price - kotlin.math.abs(price))
             out[out.lastIndex] = last.copy(price = p, unitPrice = r2(p / last.qty))
@@ -288,10 +305,9 @@ fun parseReceipt(rows: List<String>): Receipt {
         if (price == null) continue
         var name = PRICE_END.replace(row, "").trim()
         name = VAT_MARK.replace(name, "").replace(Regex("""\s+[A-Z]$"""), "").trim()
-        // A section title or an address with a price beside it: the camera paired them wrongly.
-        if (coded != null && !coded.containsMatchIn(row)) doubts++
         name = lettersO(plain(name))
         if (name.count(Char::isLetter) < 3) continue
+        if (coded != null) { if (coded.containsMatchIn(row)) codedRows++ else uncodedRows++ }
         val packs = pendingQty?.first ?: 1
         val lineTotal = price
         pendingQty = null
@@ -327,7 +343,10 @@ fun parseReceipt(rows: List<String>): Receipt {
             out += ReceiptLine(lettersO(name), n, rest, r2(rest / n))
         }
     }
-    return Receipt(store, total, mergeRepeats(out), subtotal, r2(deposits), agree, doubts + unpriced.size)
+    // A section title or an address with a price beside it: the camera paired them wrongly. Not on the layouts
+    // of the same store that print no code at all.
+    if (codedRows > uncodedRows) doubts += uncodedRows
+    return Receipt(store, total, mergeRepeats(out), subtotal, r2(deposits), agree, doubts + unpriced.size) to repairs
 }
 
 /** The same product scanned several times (Intermarché prints one row per pack) becomes one line with its count. */
@@ -355,13 +374,21 @@ enum class Match { LEARNED, GUESS, NONE }
 data class Matched(val line: ReceiptLine, val item: Item?, val how: Match, val tick: Boolean = how != Match.NONE)
 
 /**
- * A learned receipt name without the packs and unit price that older versions read into it:
- * "4 q ralado fundir 1 95" and "e azeitona ver sc 165g 2 x 1 29" are "q ralado fundir" and "azeitona ver sc 165g".
+ * A learned receipt name without what older versions read into it: the packs and unit price ("4 q ralado fundir 1 95"
+ * is "q ralado fundir"), or the tax letter ("e azeitona ver sc 165g 2 x 1 29" is "azeitona ver sc 165g").
+ * Names without those at the start stay whole: the numbers in "fraldas dodot 4 54" or "vinho tinto 0 75" are sizes.
  */
-internal fun receiptName(key: String): String = key
-    .replace(Regex("""\s\d{1,2} x \d{1,3} \d{2}$"""), "").replace(Regex("""\s\d{1,3} \d{2}$"""), "")
-    .replace(Regex("""^(?:\d{1,2} ?(?=[a-z])|[a-i] (?=9?[a-z\d]{2}))"""), "").replace(Regex("""^9(?=[a-z]{2})"""), "")
-    .replace(Regex("""(?<=[a-z]{3})0\b"""), "o").trim()
+internal fun receiptName(alias: String): String {
+    val packs = Regex("""^(\d{1,2}) ?(?=[a-z])""").find(alias)
+    val letter = Regex("""^[a-i] (?=9?[a-z\d]{2})""").find(alias)
+    val name = when {
+        // One pack has no unit price on the receipt, so a number at its end is part of the name.
+        packs != null -> alias.substring(packs.range.last + 1).let { if (packs.groupValues[1].toInt() > 1) it.replace(Regex("""\s\d{1,3} \d{2}$"""), "") else it }
+        letter != null -> alias.substring(letter.range.last + 1).replace(Regex("""\s\d{1,2} x \d{1,3} \d{2}$"""), "").replace(Regex("""^9(?=[a-z]{2})"""), "")
+        else -> alias
+    }
+    return name.replace(Regex("""(?<=[a-z]{3})0\b"""), "o").trim()
+}
 
 /**
  * Which item each receipt line is. [open] = items just bought and not yet confirmed by a receipt (item id to packs):
@@ -380,7 +407,7 @@ fun matchReceipt(r: Receipt, items: List<Item>, open: Map<String, Int> = emptyMa
     // The items that learned each line's receipt name. Two items with the same one means it was once confirmed on
     // the wrong item: then the one that shares more words is suggested, and nothing is ticked.
     val names = items.map { item -> item.aliases.map(::receiptName).toSet() }
-    val learners = keys.map { k -> items.indices.filter { k in items[it].aliases || receiptName(k) in names[it] } }
+    val learners = keys.map { k -> items.indices.filter { k in items[it].aliases }.ifEmpty { items.indices.filter { k in names[it] } } }
     val out = arrayOfNulls<Matched>(r.lines.size)
     val left = open.toMutableMap() // packs of each cart item not yet given to a line
     fun give(i: Int, item: Item, how: Match) {
