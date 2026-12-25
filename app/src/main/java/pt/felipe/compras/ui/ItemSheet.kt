@@ -270,8 +270,8 @@ private fun MarketRow(vm: AppViewModel, item: Item, m: Market, onPick: (String) 
                 }
             }
         }
-        // An item for every store has none ticked, but what is chosen at each one still shows.
-        if (on || (item.markets.isEmpty() && e != null)) Column(Modifier.padding(start = 46.dp, end = 12.dp, bottom = 12.dp)) {
+        // An item for every store has none ticked: a product can still be chosen at each one without tying the item to it.
+        if (on || (item.markets.isEmpty() && (e != null || m.online))) Column(Modifier.padding(start = 46.dp, end = 12.dp, bottom = 12.dp)) {
             if (e?.mode == Mode.CHEAPEST) {
                 Text(
                     "O mais barato por kg/L para “${e.term}”" + (if (e.filter.isNotBlank()) " (${e.filter})" else "") + (e.best?.let { " — agora: ${it.name}" } ?: ""),
