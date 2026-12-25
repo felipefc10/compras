@@ -181,7 +181,8 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     val focusMgr = LocalFocusManager.current
     val keyboardCtl = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val onNew: (String, Boolean) -> Unit = { name, stock -> keyboardCtl?.hide(); focusMgr.clearFocus(); newItem = name; newStock = stock }
-    val open: (String) -> Unit = { keyboardCtl?.hide(); focusMgr.clearFocus(); editing = it }
+    fun noKeyboard() { keyboardCtl?.hide(); focusMgr.clearFocus() } // it would cover the sheet or the camera
+    val open: (String) -> Unit = { noKeyboard(); editing = it }
     val finished by vm.finished.collectAsState()
     val scope = rememberCoroutineScope()
     val tick: (Item) -> Unit = { vm.toggleCart(it) }
@@ -197,12 +198,12 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (view) {
                     AppViewModel.TAB_BOTH -> Row(Modifier.fillMaxSize()) {
-                        ListPane(vm, snap, market, Modifier.weight(1f), tick, onOpen = open, onScan = { scanning = true }, onNew = onNew, onStore = onStore, onPrice = { pricePrompt = it })
+                        ListPane(vm, snap, market, Modifier.weight(1f), tick, onOpen = open, onScan = { noKeyboard(); scanning = true }, onNew = onNew, onStore = onStore, onPrice = { pricePrompt = it })
                         Box(Modifier.fillMaxHeight().width(1.dp).background(p.line))
-                        CasaPane(vm, snap, Modifier.weight(1f), onOpen = open, onNew = onNew, onScan = { homeScanning = true }, onPutAway = { putAway = true }, onReceipt = { receiptSource = true })
+                        CasaPane(vm, snap, Modifier.weight(1f), onOpen = open, onNew = onNew, onScan = { noKeyboard(); homeScanning = true }, onPutAway = { putAway = true }, onReceipt = { receiptSource = true })
                     }
-                    AppViewModel.TAB_CASA -> CasaPane(vm, snap, Modifier.fillMaxSize(), onOpen = open, onNew = onNew, onScan = { homeScanning = true }, onPutAway = { putAway = true }, onReceipt = { receiptSource = true })
-                    else -> ListPane(vm, snap, market, Modifier.fillMaxSize(), tick, onOpen = open, onScan = { scanning = true }, onNew = onNew, onStore = onStore, onPrice = { pricePrompt = it })
+                    AppViewModel.TAB_CASA -> CasaPane(vm, snap, Modifier.fillMaxSize(), onOpen = open, onNew = onNew, onScan = { noKeyboard(); homeScanning = true }, onPutAway = { putAway = true }, onReceipt = { receiptSource = true })
+                    else -> ListPane(vm, snap, market, Modifier.fillMaxSize(), tick, onOpen = open, onScan = { noKeyboard(); scanning = true }, onNew = onNew, onStore = onStore, onPrice = { pricePrompt = it })
                 }
                 // Keeps scrolled content from showing through the transparent status bar.
                 Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(p.bg).align(Alignment.TopCenter))
@@ -310,7 +311,7 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
 private fun CartPeek(packs: Int, sum: Double, onClick: () -> Unit) {
     val p = LocalPalette.current
     Row(
-        Modifier.padding(horizontal = 16.dp).fillMaxWidth().shadow(8.dp, RoundedCornerShape(14.dp)).background(p.surface, RoundedCornerShape(14.dp))
+        Modifier.widthIn(max = 720.dp).padding(horizontal = 16.dp).fillMaxWidth().shadow(8.dp, RoundedCornerShape(14.dp)).background(p.surface, RoundedCornerShape(14.dp))
             .border(1.dp, p.line, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = onClick)
             .heightIn(min = 48.dp).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -331,7 +332,7 @@ private fun PickedBar(item: Item, market: Market?, typing: Boolean, onTyping: (B
     val n = cartCount(item)
     LaunchedEffect(item.id, item.cartAt, n, typing) { if (!typing) { delay(30_000); onClose() } }
     Row(
-        Modifier.padding(horizontal = 16.dp).fillMaxWidth().shadow(10.dp, RoundedCornerShape(14.dp)).background(p.surface, RoundedCornerShape(14.dp))
+        Modifier.widthIn(max = 720.dp).padding(horizontal = 16.dp).fillMaxWidth().shadow(10.dp, RoundedCornerShape(14.dp)).background(p.surface, RoundedCornerShape(14.dp))
             .border(1.5.dp, p.ok, RoundedCornerShape(14.dp)).heightIn(min = 64.dp).padding(start = 14.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -460,7 +461,7 @@ private fun ListPane(
                 }
             }
         }
-        Column(Modifier.align(Alignment.BottomCenter)) {
+        Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
             val ime = WindowInsets.isImeVisible
             // Typing the quantity opens the keyboard too: the bar must not go away with its own question.
             if (picked != null && (!ime || typing)) PickedBar(picked, market, typing, { typing = it }, onQty = { n -> qty(picked, n) }, onPrice = { onPrice(picked.id) }, onClose = { vm.closePicked() })

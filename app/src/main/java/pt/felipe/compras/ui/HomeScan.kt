@@ -142,7 +142,7 @@ private fun LastReadBar(last: LastRead, name: String, n: Int, onMinus: () -> Uni
             .background(if (last.itemId != null) p.ok else p.warn).heightIn(min = 60.dp).padding(start = 14.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(last.text, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
+        Text(last.text, color = p.actInk, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
         if (last.itemId != null) TapStepper(n, name, onMinus, onPlus)
     }
 }

@@ -360,13 +360,13 @@ private fun CameraArea(
                         }
                         is Flash.Unknown -> "Código novo · toca para dizer o que é"
                     },
-                    color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    color = p.actInk, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, // dark on the light green of dark mode
                     modifier = Modifier.weight(1f).padding(vertical = 12.dp),
                 )
                 if (f is Flash.Added) {
                     // The quantity is set right here, on what was just picked up.
                     if (picked != null) androidx.compose.runtime.key(picked.id) { Stepper(cartCount(picked), onQty, picked.name, onTyping = onTyping) }
-                    IconButton(onClick = onUndo) { Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Desfazer", tint = Color.White) }
+                    IconButton(onClick = onUndo) { Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Desfazer", tint = p.actInk) }
                 } else Spacer(Modifier.width(14.dp))
             }
         }
