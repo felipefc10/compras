@@ -183,23 +183,49 @@ fun rememberReceiptInput(onText: (List<String>, Uri) -> Unit, onPdf: (List<Strin
     val scope = rememberCoroutineScope()
     val photo = remember { File(ctx.cacheDir, "receipts").apply { mkdirs() }.let { File(it, "talao.jpg") } }
     val photoUri = remember { FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", photo) }
-    fun read(uri: Uri) = scope.launch {
+    // Reading takes a few seconds: shown until it ends, and "Cancelar" stops it.
+    var reading by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    reading?.let { ReadingDialog(onCancel = { it.cancel(); reading = null }) }
+    fun busy(work: suspend () -> Unit) {
+        val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) { work() }
+        reading = job
+        job.invokeOnCompletion { scope.launch { if (reading === job) reading = null } }
+        job.start()
+    }
+    fun read(uri: Uri) = busy {
         runCatching { ocrRows(ctx, uri) }.onSuccess { if (it.isEmpty()) onError("Não se leu texto. Tenta uma foto mais nítida e direita.") else onText(it, uri) }
             .onFailure { if (it !is kotlinx.coroutines.CancellationException) onError("Não foi possível ler a imagem.") }
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) read(photoUri) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) read(uri) }
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
+        if (uri != null) busy {
             runCatching {
                 val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }
                 require(bytes.size < 15_000_000) { "too big" }
                 bytes to pdfRows(ctx, bytes)
             }.onSuccess { (bytes, rows) -> if (rows.isEmpty()) onError("Este PDF não tem texto que se consiga ler.") else onPdf(rows, bytes) }
-                .onFailure { onError("Não foi possível abrir o PDF.") }
+                .onFailure { if (it !is kotlinx.coroutines.CancellationException) onError("Não foi possível abrir o PDF.") }
         }
     }
     return remember { ReceiptInput({ camera.launch(photoUri) }, { picker.launch("image/*") }, { pdfPicker.launch(arrayOf("application/pdf")) }) }
+}
+
+/** Shown while a receipt is being read. */
+@Composable
+fun ReadingDialog(onCancel: (() -> Unit)?) {
+    val p = LocalPalette.current
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text("A ler o talão…") },
+        text = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                androidx.compose.material3.CircularProgressIndicator(color = p.act)
+                Text("Demora alguns segundos.", color = p.muted)
+            }
+        },
+        confirmButton = { if (onCancel != null) TextButton(onClick = onCancel) { Text("Cancelar") } },
+    )
 }
 
 /** One receipt line under review. */
@@ -215,7 +241,7 @@ private class Row(val text: String, itemId: String?, qty: Int, val price: Double
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, markets: List<Market>, onClose: (applied: List<AppViewModel.ReceiptApply>) -> Unit) {
+fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, markets: List<Market>, onRetry: () -> Unit, onClose: (applied: List<AppViewModel.ReceiptApply>) -> Unit) {
     val p = LocalPalette.current
     val rows = remember(receipt) {
         val open = pt.felipe.compras.logic.openPurchases(items, System.currentTimeMillis())
@@ -225,9 +251,22 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
     var choosing by remember { mutableStateOf<Int?>(null) }
     var pickMarket by remember { mutableStateOf(false) }
     val byId = items.associateBy { it.id }
-    fun touch() {}
+    // Corrections are only kept by "Aplicar": leaving after making some asks first.
+    var touched by remember(receipt) { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf(false) }
+    fun touch() { touched = true }
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = {
+        if (it == androidx.compose.material3.SheetValue.Hidden && touched) { leaving = true; false } else true
+    })
+    if (leaving) AlertDialog(
+        onDismissRequest = { leaving = false },
+        title = { Text("Sair sem aplicar?") },
+        text = { Text("As correções que fizeste neste talão perdem-se.") },
+        confirmButton = { TextButton(onClick = { leaving = false; onClose(emptyList()) }) { Text("Sair") } },
+        dismissButton = { TextButton(onClick = { leaving = false }) { Text("Continuar") } },
+    )
 
-    ModalBottomSheet(onDismissRequest = { onClose(emptyList()) }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
+    ModalBottomSheet(onDismissRequest = { if (touched) leaving = true else onClose(emptyList()) }, sheetState = sheet, containerColor = p.surface) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.94f).navigationBarsPadding()) {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Text("TALÃO", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = p.ink)
@@ -287,15 +326,18 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
             val shop = market
             PrimaryButton(
                 when {
+                    rows.isEmpty() -> "Tentar outra vez"
                     ready.isEmpty() -> "Nada para aplicar"
                     shop == null -> "Escolhe a loja"
                     else -> "Aplicar ${ready.size} ${if (ready.size == 1) "linha" else "linhas"}"
                 },
-                enabled = ready.isNotEmpty() && shop != null, modifier = Modifier.fillMaxWidth().padding(16.dp),
+                enabled = rows.isEmpty() || ready.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(16.dp),
             ) {
+                if (rows.isEmpty()) { onRetry(); return@PrimaryButton }
+                if (shop == null) { pickMarket = true; return@PrimaryButton }
                 // The price per pack changes with the packs: the line total doesn't.
                 val applied = ready.map { AppViewModel.ReceiptApply(it.text, it.itemId!!, it.qty, it.price, it.weighed) }
-                vm.applyReceipt(shop?.id, applied, pt.felipe.compras.logic.receiptKey(receipt), partial = ready.size < rows.size)
+                vm.applyReceipt(shop.id, applied, pt.felipe.compras.logic.receiptKey(receipt), partial = ready.size < rows.size)
                 onClose(applied)
             }
         }
@@ -314,7 +356,7 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
         onDismissRequest = { pickMarket = false },
         title = { Text("De que loja é o talão?") },
         text = {
-            Column { for (m in markets) Text(m.name, color = p.ink, modifier = Modifier.fillMaxWidth().clickable { market = m; pickMarket = false }.padding(vertical = 12.dp)) }
+            Column { for (m in markets) Text(m.name, color = p.ink, modifier = Modifier.fillMaxWidth().clickable { market = m; pickMarket = false; touch() }.padding(vertical = 12.dp)) }
         },
         confirmButton = { TextButton(onClick = { pickMarket = false }) { Text("Fechar") } },
     )
