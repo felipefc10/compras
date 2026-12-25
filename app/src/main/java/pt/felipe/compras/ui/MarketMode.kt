@@ -308,16 +308,18 @@ private fun CameraArea(
     var torch by remember { mutableStateOf(false) }
     if (typing) TypeCodeDialog(onClose = { typing = false }) { typing = false; onCode(it) }
     Box(modifier.background(Color.Black)) {
-        if (!paused) CameraAccess("ou usa o teclado em cima") { CameraPreview(continuous = true, torch = torch, onCode = onCode) }
+        if (!paused) CameraAccess("ou usa o teclado em cima") {
+            CameraPreview(continuous = true, torch = torch, onCode = onCode)
+            Box(
+                Modifier.align(Alignment.Center).fillMaxWidth(0.78f).height(110.dp)
+                    .border(3.dp, p.tag, RoundedCornerShape(14.dp)),
+            )
+        }
         else Text("Câmara em pausa", color = Color.White.copy(alpha = 0.6f), modifier = Modifier.align(Alignment.Center))
-        if (!paused) Box(
-            Modifier.align(Alignment.Center).fillMaxWidth(0.78f).height(110.dp)
-                .border(3.dp, p.tag, RoundedCornerShape(14.dp)),
-        )
         // Where you are, in the store's colour, and the way out.
         Row(Modifier.statusBarsPadding().padding(start = 12.dp, end = 4.dp, top = 6.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.weight(1f, fill = false).background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(start = 10.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+            Box(Modifier.weight(1f)) { Row(
+                Modifier.background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(start = 10.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(Modifier.size(12.dp).background(Color(market.color), RoundedCornerShape(3.dp)))
@@ -326,7 +328,7 @@ private fun CameraArea(
                     style = TextStyle(fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, letterSpacing = 0.8.sp),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-            }
+            } }
             Spacer(Modifier.width(8.dp))
             TorchButton(torch, Modifier.padding(end = 8.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape)) { torch = it }
             // A worn or curved label the camera won't read: type the number under the bars.
@@ -397,7 +399,10 @@ private fun Receipt(
                 }
                 Total(total)
             }
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 12.dp)) {
+            // What was just read goes in at the top, where a list keeps its place and would leave it out of sight.
+            val list = androidx.compose.foundation.lazy.rememberLazyListState()
+            LaunchedEffect(cart.firstOrNull()?.id, unlinked.size) { if (list.firstVisibleItemIndex <= 2) list.animateScrollToItem(0) }
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = 12.dp)) {
                 if (unlinked.isNotEmpty()) {
                     item(key = "unlinked-h") { Label("Por identificar · ${unlinked.size}", p.warn) }
                     for (u in unlinked) item(key = "u-${u.ean}") { UnlinkedRow(u, onDrop = { onDrop(u) }) { onLink(u) } }

@@ -52,7 +52,7 @@ fun coreWords(text: String, brand: String = ""): List<String> {
 
 /** A generic item name for a product: "Queijo Emmental Fatias Continente 200g" -> "Queijo emmental fatias". */
 fun genericName(productName: String, brand: String = ""): String {
-    val w = coreWords(productName, brand).take(3)
+    val w = coreWords(productName, brand).take(3).dropLastWhile { it == "sem" } // "Queijo flamengo sem [lactose]"
     if (w.isEmpty()) return productName.trim()
     return w.joinToString(" ").replaceFirstChar { it.uppercase() }
 }

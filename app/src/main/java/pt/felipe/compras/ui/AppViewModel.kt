@@ -979,8 +979,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val here = runCatching { pt.felipe.compras.logic.productAt(stores, market.id, ean, null) }.getOrNull()
             return if (here != null) here to here else null to runCatching { stores.byBarcode(null, ean) }.getOrNull()
         }
-        val names = Stores.BARCODE.mapNotNull { s -> runCatching { pt.felipe.compras.logic.productAt(stores, s, ean, null) }.getOrNull() }
-            .ifEmpty { listOfNotNull(runCatching { stores.byBarcode(null, ean) }.getOrNull()) }
+        // Asked at the same time: the product is in your hand and each store can take seconds to answer.
+        val names = kotlinx.coroutines.coroutineScope {
+            Stores.BARCODE.map { s -> async { runCatching { pt.felipe.compras.logic.productAt(stores, s, ean, null) }.getOrNull() } }.awaitAll().filterNotNull()
+        }.ifEmpty { listOfNotNull(runCatching { stores.byBarcode(null, ean) }.getOrNull()) }
         return runCatching { productByNames(stores, market.id, ean, names, items()) }.getOrNull() to names.firstOrNull()
     }
 

@@ -139,6 +139,7 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, hidden: Boole
     if (scanning || hidden) return
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
+        Box {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().then(quiet.touch)) {
             Box(Modifier.size(1.dp).focusRequester(quiet.sink).focusable())
             Text(
@@ -152,6 +153,7 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, hidden: Boole
                     if (freeQty)
                         OutlinedTextField(qty, { qty = it }, label = { Text("Quant.") }, singleLine = true, colors = fieldColors(), modifier = Modifier.width(96.dp), placeholder = { Text("1") })
                 }
+                Spacer(Modifier.height(8.dp))
                 if (item.onList && item.inCart) LineStepper("No carrinho", "embalagens", pt.felipe.compras.logic.cartCount(item), { vm.setCartQty(item, it) }, low = 1)
                 else if (pt.felipe.compras.logic.isLow(item)) Text(
                     "Vais comprar ${pt.felipe.compras.logic.plannedQty(item)}: é o mínimo que queres ter em casa.",
@@ -196,6 +198,8 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, hidden: Boole
                 else PrimaryButton("Pôr na lista", modifier = Modifier.weight(1f)) { vm.patch(item.id, mapOf("onList" to true, "inCart" to false, "addedAt" to System.currentTimeMillis())); onClose() }
                 GhostButton("Esquecer item", Modifier.weight(1f), danger = true) { removed = true; vm.forget(item); onClose() }
             }
+        }
+        ToastHost(vm, Modifier.align(Alignment.BottomCenter)) // the undo of what is done in here would be behind this sheet
         }
     }
 }

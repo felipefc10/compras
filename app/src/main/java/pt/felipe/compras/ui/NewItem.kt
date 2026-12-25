@@ -210,7 +210,7 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
                 when {
                     loading && results == null -> item(key = "loading") { Hint("A pesquisar no ${searchAt?.name}…") }
                     error != null -> item(key = "error") { Hint(error!!, p.danger) }
-                    results?.isEmpty() == true -> item(key = "none") { Hint("Nada encontrado para “$name”. Experimenta outro nome.") }
+                    results?.isEmpty() == true && hand == null -> item(key = "none") { Hint("Nada encontrado para “$name”. Experimenta outro nome.") }
                 }
                 items(listOfNotNull(hand) + results.orEmpty().filter { it.id != hand?.id }, key = { "r-" + it.id }) { r ->
                     val sel = (choice as? Choice.Pick)?.product?.id == r.id

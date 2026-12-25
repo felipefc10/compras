@@ -96,7 +96,7 @@ fun BarcodeScanner(
                         .border(3.dp, Color(0xFFFFD43B), RoundedCornerShape(16.dp)),
                 )
             }
-            Row(Modifier.statusBarsPadding().padding(8.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.background(Color.Black.copy(alpha = 0.55f)).statusBarsPadding().padding(8.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
                 TorchButton(torch) { torch = it }
                 IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, contentDescription = "Fechar", tint = Color.White) }
@@ -250,7 +250,7 @@ fun QrScanner(onResult: (String) -> Unit, onClose: () -> Unit) {
             CameraPreview(continuous = false, qr = true) { done(it) }
             Box(Modifier.align(Alignment.Center).fillMaxWidth(0.7f).aspectRatio(1f).border(3.dp, Color(0xFFFFD43B), RoundedCornerShape(16.dp)))
         }
-        Row(Modifier.statusBarsPadding().padding(8.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.background(Color.Black.copy(alpha = 0.55f)).statusBarsPadding().padding(8.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Aponta ao código QR do convite", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
             IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, contentDescription = "Fechar", tint = Color.White) }
         }

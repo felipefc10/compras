@@ -73,13 +73,15 @@ fun ProductPicker(vm: AppViewModel, item: Item, market: Market, onCamera: (Boole
     val scope = rememberCoroutineScope()
     var seq by remember { mutableIntStateOf(0) }
 
-    fun run(term: String) {
+    /** Searches [term]; when it finds nothing, [shorter] (a store may leave out words another one uses). */
+    fun run(term: String, shorter: String = "") {
         if (term.isBlank()) return
         val n = ++seq
         loading = true; error = null
         scope.launch {
             val r = runCatching { vm.stores.search(market.id, term.trim()) }
             if (n != seq) return@launch
+            if (r.getOrNull()?.isEmpty() == true && shorter.isNotBlank() && shorter != term) { q = shorter; run(shorter); return@launch }
             r.onSuccess { results = it }.onFailure { error = "Não foi possível pesquisar no ${market.name}. Verifica a ligação e tenta outra vez." }
             loading = false
         }
@@ -111,7 +113,12 @@ fun ProductPicker(vm: AppViewModel, item: Item, market: Market, onCamera: (Boole
                 note = "É este. Já está escolhido."
             } else {
                 note = (if (what != null) "${what.name}: " else "") + "o ${market.name} não encontra este código. Escolhe o produto na lista, e o código fica ligado a ${item.name}."
-                if (what != null) { mode = Mode.PICK; q = (pt.felipe.compras.logic.genericName(what.name, what.brand) + " " + what.brand).trim(); run(q) }
+                if (what != null) {
+                    mode = Mode.PICK
+                    val name = pt.felipe.compras.logic.genericName(what.name, what.brand)
+                    q = (name + " " + what.brand).trim()
+                    run(q, shorter = (name.substringBefore(' ') + " " + what.brand).trim())
+                }
             }
         }
     }
