@@ -52,6 +52,7 @@ import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -235,9 +236,18 @@ fun ReadingDialog(onCancel: (() -> Unit)?) {
 }
 
 /** One receipt line under review. */
-private class Row(val text: String, itemId: String?, qty: Int, val price: Double, val weighed: Boolean, val perKg: Double?, include: Boolean, val how: Match) {
+private class Row(val text: String, itemId: String?, qty: Int, price: Double, val weighed: Boolean, val perKg: Double?, include: Boolean, val how: Match) {
     var itemId by mutableStateOf(itemId)
-    var qty by mutableStateOf(qty)
+    /** What the line cost in all. */
+    var price by mutableStateOf(price)
+        private set
+    private var packs by mutableStateOf(qty)
+    private var typed: Double? = null // the price per pack you typed: it holds when the packs change, else the total does
+    var qty: Int
+        get() = packs
+        set(n) { packs = n; typed?.let { price = Math.round(it * n * 100) / 100.0 } }
+    val each get() = price / packs.coerceAtLeast(1)
+    fun typeEach(v: Double) { typed = v; qty = packs }
     var include by mutableStateOf(include)
 }
 
@@ -255,6 +265,7 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
     }
     var market by remember { mutableStateOf(markets.firstOrNull { it.id == receipt.store }) }
     var choosing by remember { mutableStateOf<Int?>(null) }
+    var pricing by remember { mutableStateOf<Int?>(null) }
     var pickMarket by remember { mutableStateOf(false) }
     val byId = items.associateBy { it.id }
     // Corrections are only kept by "Aplicar": leaving after making some asks first.
@@ -289,7 +300,7 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
                 val unknown = rows.count { it.itemId == null && it.include }
                 Text(
                     if (rows.isEmpty()) "Não se encontraram produtos. Tenta outra foto, com o talão inteiro e direito."
-                    else "Confirma os itens. Toca num item para mudar. “Parece” = adivinhado pelo nome." + if (unknown > 0) " $unknown por escolher." else "",
+                    else "Confirma os itens. Toca no item, na quantidade ou no preço para mudar. “Parece” = adivinhado pelo nome." + if (unknown > 0) " $unknown por escolher." else "",
                     color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
                 )
                 // Something was misread: say so before wrong prices and packs go into the list.
@@ -327,7 +338,14 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
                         Text("${r.qty}×", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = p.ink,
                             modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { r.qty = if (r.qty >= 9) 1 else r.qty + 1; touch() }.padding(6.dp)
                                 .semantics { contentDescription = "Quantidade ${r.qty}, tocar para mudar" })
-                        Text(eur(r.price), fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = p.ink, modifier = Modifier.width(78.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            modifier = Modifier.width(78.dp).clip(RoundedCornerShape(6.dp)).clickable { pricing = i }.padding(vertical = 8.dp)
+                                .semantics { contentDescription = "Preço ${eur(r.each)}, tocar para mudar" },
+                        ) {
+                            Text(eur(r.price), fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = p.ink, maxLines = 1)
+                            if (r.qty > 1) Text("${eur(r.each)} cada", color = p.muted, fontSize = 12.sp, maxLines = 1)
+                        }
                     }
                     HorizontalDivider(color = p.line)
                 }
@@ -353,6 +371,10 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
         }
     }
 
+    pricing?.let { i ->
+        val r = rows[i]
+        EachPriceDialog(byId[r.itemId]?.name ?: r.text, r.each, r.qty, r.weighed, onDismiss = { pricing = null }) { r.typeEach(it); pricing = null; touch() }
+    }
     choosing?.let { i ->
         ChooseItemDialog(rows[i].text, items, onCreate = vm::createFromReceipt, onDismiss = { choosing = null }) { picked ->
             when (picked) {
@@ -369,6 +391,36 @@ fun ReceiptReviewSheet(vm: AppViewModel, receipt: Receipt, items: List<Item>, ma
             Column { for (m in markets) Text(m.name, color = p.ink, modifier = Modifier.fillMaxWidth().clickable { market = m; pickMarket = false; touch() }.padding(vertical = 12.dp)) }
         },
         confirmButton = { TextButton(onClick = { pickMarket = false }) { Text("Fechar") } },
+    )
+}
+
+/** Correct the price of one pack; the line's total follows. */
+@Composable
+private fun EachPriceDialog(name: String, current: Double, packs: Int, weighed: Boolean, onDismiss: () -> Unit, onSave: (Double) -> Unit) {
+    val p = LocalPalette.current
+    // Starts with the old price selected, so typing replaces it.
+    val start = String.format(java.util.Locale.forLanguageTag("pt-PT"), "%.2f", current)
+    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(start, androidx.compose.ui.text.TextRange(0, start.length))) }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(100); runCatching { focus.requestFocus() } }
+    val value = field.text.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 && it < 10_000 }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (weighed) "Quanto custou?" else "Preço de cada embalagem") },
+        text = {
+            Column {
+                Text(name, color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
+                OutlinedTextField(
+                    field, { v -> field = v.copy(text = v.text.filter { it.isDigit() || it == ',' || it == '.' }.take(8)) }, singleLine = true, colors = fieldColors(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { value?.let(onSave) }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Preço" },
+                )
+                if (packs > 1 && value != null) Text("$packs × ${eur(value)} = ${eur(value * packs)}", color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { value?.let(onSave) }, enabled = value != null) { Text("Guardar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }
 
