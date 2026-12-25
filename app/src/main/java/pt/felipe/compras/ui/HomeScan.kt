@@ -111,6 +111,7 @@ fun LinkHomeSheet(vm: AppViewModel, ean: String, count: Int, items: List<Item>, 
                 HorizontalDivider(color = p.line)
             }
             if (candidates.isEmpty()) Text("Nenhum item parecido.", color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 8.dp))
+            androidx.compose.material3.TextButton(onClick = { onLinked(null) }) { Text("Ignorar este código") }
             SectionLabel("Ou é um item novo", Modifier.padding(top = 18.dp, bottom = 6.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(newName, { newName = it }, singleLine = true, label = { Text("Nome do item") }, colors = fieldColors(), modifier = Modifier.weight(1f))
@@ -271,7 +272,7 @@ fun UseUpScanner(vm: AppViewModel, items: List<Item>, onFinish: (Map<String, Int
     }
 
     BarcodeScanner(
-        title = "Gastei",
+        title = "Gastei · tira de casa",
         continuous = true,
         onClose = { onFinish(tally.unknown.toMap()) },
         onResult = { ean ->

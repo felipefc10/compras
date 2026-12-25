@@ -293,7 +293,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val shown = cartCount(item)
         val (version, sum) = cartTapped[item.id]?.takeIf { it.first == item.updatedAt } ?: (item.updatedAt to 0)
         val target = shown + sum + (n - shown)
-        if (target < 1) { toggleCart(item); return }
+        if (target < 1) {
+            toggleCart(item)
+            say("${item.name} fora do carrinho") { patch(item.id, mapOf("inCart" to true, "cartAt" to item.cartAt, "cartQty" to shown)) }
+            return
+        }
         cartTapped[item.id] = version to sum + (n - shown)
         patch(item.id, mapOf("cartQty" to target.coerceAtMost(99)))
     }
@@ -302,7 +306,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _finished = MutableStateFlow<List<Restock>?>(null)
     /** Summary of the last "Terminar compras", shown until closed. */
     val finished: StateFlow<List<Restock>?> = _finished.asStateFlow()
-    fun closeFinished() { _finished.value = null }
+    fun closeFinished(offerUndo: Boolean = true) {
+        val lines = _finished.value ?: return
+        _finished.value = null
+        if (offerUndo) say("Compras terminadas") { undoFinish(lines) } // the summary may have been swiped away by accident
+    }
 
     private var finishedAt = emptyMap<String, Long>() // item id -> the version of it that was finished
 
@@ -345,10 +353,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         say("${r.item.name}: ${r.bought} em casa, a controlar")
     }
 
-    fun undoFinish() {
-        val lines = _finished.value ?: return
+    fun undoFinish(done: List<Restock>? = _finished.value) {
+        val lines = done ?: return
         // Items you chose to count while finishing go back to not being counted.
-        lines.filter { it.item.id in trackedAtFinish }.forEach { untrack(it.item) }
+        lines.filter { it.item.id in trackedAtFinish }.forEach { patch(it.item.id, mapOf("stock" to null, "minStock" to 0, "snoozed" to false)) }
         trackedAtFinish.clear()
         repo.patchMany(id, lines.map { r ->
             r.item.id to buildMap {
@@ -362,8 +370,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Off the list by hand. If it is low, it stays off until its count changes. */
-    fun removeFromList(item: Item) =
+    fun removeFromList(item: Item) {
         patch(item.id, mapOf("onList" to false, "inCart" to false, "cartQty" to 0, "autoAdded" to false, "snoozed" to isLow(item)))
+        say("${item.name} fora da lista") {
+            patch(item.id, mapOf("onList" to true, "inCart" to item.inCart, "cartQty" to item.cartQty, "autoAdded" to item.autoAdded, "snoozed" to item.snoozed))
+        }
+    }
 
     /* ---------- stock at home ---------- */
 
@@ -440,7 +452,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setMin(item: Item, n: Int) = patch(item.id, mapOf("minStock" to n.coerceIn(0, 99)))
 
     fun track(item: Item) = patch(item.id, mapOf("stock" to (item.stock ?: 0)))
-    fun untrack(item: Item) = patch(item.id, mapOf("stock" to null, "minStock" to 0, "snoozed" to false))
+    fun untrack(item: Item) {
+        patch(item.id, mapOf("stock" to null, "minStock" to 0, "snoozed" to false))
+        say("${item.name}: já não se conta em casa") { patch(item.id, mapOf("stock" to item.stock, "minStock" to item.minStock, "snoozed" to item.snoozed)) }
+    }
+
+    /** Forgets what is bought at [market], with a way back. */
+    fun forgetEntry(item: Item, market: Market) {
+        val old = item.products[market.id] ?: return
+        setEntry(item, market.id, null)
+        say("${item.name}: produto do ${market.name} esquecido") { item(item.id)?.let { now -> setEntry(now, market.id, old) } }
+    }
 
     /** Starts tracking an item by name (creating it, off the list, if it doesn't exist). Returns its id. */
     fun trackByName(raw: String, existing: Item? = null): String? {
@@ -459,7 +481,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (name.isEmpty()) return null
         val found = existing ?: items().firstOrNull { it.nameKey == nameKey(name) }
         if (found != null) {
-            if (found.onList && !found.inCart) { say("${found.name} já está na lista"); return null }
+            if (found.onList) { say(if (found.inCart) "${found.name} já está no carrinho" else "${found.name} já está na lista"); return null }
             patch(found.id, mapOf("onList" to true, "inCart" to false, "addedAt" to System.currentTimeMillis()))
             // Sold only elsewhere as far as the item knows: it would come back to the list and not show here.
             val here = _snap.value?.meta?.markets?.firstOrNull { it.id == _view.value }
@@ -475,7 +497,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val newId = "i-${System.currentTimeMillis().toString(36)}-${(1000..9999).random()}"
         val item = Item(
             id = newId, name = name.replaceFirstChar { it.uppercase() }, nameKey = nameKey(name),
-            markets = listOfNotNull(_view.value), onList = true, addedAt = System.currentTimeMillis(),
+            onList = true, addedAt = System.currentTimeMillis(),
         )
         repo.save(id, item)
         say("${item.name} adicionado")
@@ -505,6 +527,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val at = assign(itemId, ean, known, except)
         if (at.isNotEmpty()) say("${item(itemId)?.name.orEmpty()}: à venda em ${at.joinToString(", ") { it.name }}")
     }
+
+    /** [assign], carrying on by itself if the screen that waits for it closes. */
+    fun assignAsync(itemId: String, ean: String, known: Product?) = viewModelScope.async { assign(itemId, ean, known) }
 
     /** Does the work of [assignMarkets] and returns the markets where the product was found. */
     suspend fun assign(itemId: String, ean: String, known: Product?, except: String? = null): List<Market> {
@@ -598,7 +623,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val fields = mutableMapOf<String, Any?>("used" to addUses(item, stamps))
         if (item.stock == null) fields["stock"] = 0
         patch(item.id, fields)
-        val undo = { patch(item.id, mapOf("used" to FieldValue.arrayRemove(*stamps.toTypedArray()))) }
+        val undo = {
+            // An item that wasn't counted at home goes back to not being counted.
+            patch(item.id, mapOf("used" to FieldValue.arrayRemove(*stamps.toTypedArray())) + if (item.stock == null) mapOf("stock" to null) else emptyMap())
+        }
         val low = item.minStock > 0 && !item.onList
         if (!quiet) say("${item.name}: 0 em casa" + if (low) " · vai para a lista" else "", undo = undo)
         return Used(0, low, undo)
@@ -615,7 +643,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return PutBack(true) {
             patch(item.id, mapOf(
                 "stock" to FieldValue.increment(-1), "lastBought" to item.lastBought, "lastBoughtQty" to item.lastBoughtQty,
-                "lastBoughtBy" to item.lastBoughtBy, "bought" to item.bought.toMaps(),
+                "lastBoughtBy" to item.lastBoughtBy, "bought" to item.bought.toMaps(), "snoozed" to item.snoozed,
             ))
         }
     }
@@ -674,7 +702,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val clean = name.trim().replace(Regex("\\s+"), " ").replaceFirstChar { it.uppercase() }
         val item = Item(
             id = newId, name = clean, nameKey = nameKey(clean), category = category, qty = if (qty > 1) "$qty" else "",
-            markets = listOfNotNull(_view.value, if (entry != null) at?.id else null).distinct(),
+            // Only a product chosen at a store ties the item to it; a name alone can be bought anywhere, so it shows everywhere.
+            markets = if (entry != null) listOfNotNull(_view.value, at?.id).distinct() else emptyList(),
             products = if (entry != null && at != null) mapOf(at.id to entry) else emptyMap(),
             onList = onList, addedAt = now, stock = stock, minStock = min, eans = listOfNotNull(ean.ifBlank { null }),
         )
@@ -936,7 +965,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val newId = "i-${now.toString(36)}-${(1000..9999).random()}"
         repo.save(id, Item(
             id = newId, name = clean, nameKey = nameKey(clean), category = pt.felipe.compras.logic.guessCategory(clean, items()),
-            markets = listOfNotNull(_view.value), onList = true, inCart = true, cartAt = now, addedAt = now, cartQty = 1,
+            onList = true, inCart = true, cartAt = now, addedAt = now, cartQty = 1,
         ))
         return newId
     }
@@ -974,7 +1003,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         val fields = mutableMapOf<String, Any?>("onList" to true, "inCart" to true, "cartAt" to System.currentTimeMillis())
-        if (packs != null) fields["cartQty"] = packs
+        // Another brand of something already in the cart is more of it, not instead of it.
+        if (item.onList && item.inCart) fields["cartQty"] = (cartCount(item) + (packs ?: 1)).coerceAtMost(99)
+        else if (packs != null) fields["cartQty"] = packs
         // Remembered whatever the view, so the next scan of it is known.
         if (product.ean.isNotBlank()) fields["eans"] = FieldValue.arrayUnion(product.ean)
         patch(itemId, fields)

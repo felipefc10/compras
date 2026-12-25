@@ -117,7 +117,7 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, hidden: Boole
     // Open on the details, not the keyboard (focus would otherwise follow from the field that opened the sheet).
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focusMgr = androidx.compose.ui.platform.LocalFocusManager.current
-    val quiet = quietOpen(item.id)
+    val quiet = quietOpen(item.id to (scanning || hidden)) // again after the camera
 
     AutoSave(name) { v -> val n = v.trim(); if (!removed && n.isNotEmpty() && n != current.name) vm.patch(item.id, mapOf("name" to n, "nameKey" to nameKey(n))) }
     AutoSave(qty) { v -> if (!removed) vm.patch(item.id, mapOf("qty" to v.trim())) }
@@ -130,7 +130,7 @@ fun ItemSheet(vm: AppViewModel, item: Item, markets: List<Market>, hidden: Boole
         vm.linkEan(current, ean)
         codeNote = "Código ligado. A procurar nas lojas…"
         scope.launch {
-            val at = vm.assign(item.id, ean, null)
+            val at = vm.assignAsync(item.id, ean, null).await() // goes on if the sheet closes meanwhile
             codeNote = if (at.isEmpty()) "Código ligado: da próxima vez basta ler. As lojas online não o encontram."
             else "Código ligado, com o preço de hoje: ${at.joinToString(", ") { it.name }}."
         }
@@ -285,7 +285,7 @@ private fun MarketRow(vm: AppViewModel, item: Item, m: Market, onPick: (String) 
                     SmallButton(if (picks.isNotEmpty() || e?.mode == Mode.CHEAPEST) "Mudar produto" else "Escolher produto") { onPick(m.id) }
                 }
                 if (picks.isEmpty() && e?.mode != Mode.CHEAPEST) ManualPrice(e?.manual) { vm.item(item.id)?.let { now -> vm.setManual(now, m.id, it) } }
-                if (picks.isNotEmpty() || e?.mode == Mode.CHEAPEST) TextButton(onClick = { vm.setEntry(item, m.id, null) }) { Text("Esquecer produto") }
+                if (picks.isNotEmpty() || e?.mode == Mode.CHEAPEST) TextButton(onClick = { vm.forgetEntry(item, m) }) { Text("Esquecer produto") }
             }
             if (e != null && e.checkedAt > 0) Text("Preço verificado ${ago(e.checkedAt)}", fontSize = 12.sp, color = p.muted, modifier = Modifier.padding(top = 6.dp))
         }
@@ -357,7 +357,7 @@ private fun StockSection(vm: AppViewModel, item: Item) {
                 Text(label, color = p.ink, fontWeight = FontWeight.Medium)
                 Text(hint, color = p.muted, fontSize = 13.sp)
             }
-            Stepper(n, onChange, label)
+            Stepper(n, onChange, label, max = if (label == "Tenho") 999 else 99)
         }
     }
     // Every brand chosen for this item, in any market, counts in this one number.

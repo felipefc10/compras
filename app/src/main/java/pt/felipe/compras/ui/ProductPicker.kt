@@ -95,7 +95,12 @@ fun ProductPicker(vm: AppViewModel, item: Item, market: Market, onCamera: (Boole
     fun camera(on: Boolean) { scanning = on; onCamera(on) }
     fun scanned(ean: String) {
         camera(false)
-        code = ean; hand = null; known = null
+        // The one scanned before is let go, unless it was already a saved choice.
+        hand?.let { h -> if (entry?.picks.orEmpty().none { it.id == h.id }) picked.remove(h.id) }
+        code = ""; hand = null; known = null
+        val owner = pt.felipe.compras.logic.findByEan(vm.snap.value?.items.orEmpty(), ean, null)?.first
+        if (owner != null && owner.id != item.id) { note = "Este código já é de ${owner.name}. Se são a mesma coisa, junta os dois itens na ficha do item."; return }
+        code = ean
         note = "A procurar o código $ean…"
         scope.launch {
             val (here, what) = vm.productFor(ean, market)
@@ -198,7 +203,7 @@ fun ProductPicker(vm: AppViewModel, item: Item, market: Market, onCamera: (Boole
             ) {
                 vm.item(item.id)?.let { now -> vm.savePick(now, market, mode, picked.values.toList(), q, filter, best)
                     // The code read is known from now on, in the store and at home, and the other stores get the product too.
-                    if (code.isNotBlank() && mode == Mode.PICK) { vm.linkEan(now, code); vm.assignMarkets(item.id, code, known, except = market.id) }
+                    if (code.isNotBlank() && mode == Mode.PICK && hand.let { it == null || it.id in picked }) { vm.linkEan(now, code); vm.assignMarkets(item.id, code, known, except = market.id) }
                 }
                 onClose()
             }

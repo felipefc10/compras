@@ -184,8 +184,7 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     val open: (String) -> Unit = { keyboardCtl?.hide(); focusMgr.clearFocus(); editing = it }
     val finished by vm.finished.collectAsState()
     val scope = rememberCoroutineScope()
-    // Ticking an item that has no price at this market asks for the price.
-    val tick: (Item) -> Unit = { if (vm.toggleCart(it)) pricePrompt = it.id }
+    val tick: (Item) -> Unit = { vm.toggleCart(it) }
     val lowCount = remember(snap.items) { snap.items.count(::isLow) }
     val ime = WindowInsets.isImeVisible
     val hasUpdate = vm.update.collectAsState().value != null
@@ -198,17 +197,17 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (view) {
                     AppViewModel.TAB_BOTH -> Row(Modifier.fillMaxSize()) {
-                        ListPane(vm, snap, market, Modifier.weight(1f), tick, onOpen = open, onScan = { scanning = true }, onNew = onNew, onStore = onStore)
+                        ListPane(vm, snap, market, Modifier.weight(1f), tick, onOpen = open, onScan = { scanning = true }, onNew = onNew, onStore = onStore, onPrice = { pricePrompt = it })
                         Box(Modifier.fillMaxHeight().width(1.dp).background(p.line))
                         CasaPane(vm, snap, Modifier.weight(1f), onOpen = open, onNew = onNew, onScan = { homeScanning = true }, onPutAway = { putAway = true }, onReceipt = { receiptSource = true })
                     }
                     AppViewModel.TAB_CASA -> CasaPane(vm, snap, Modifier.fillMaxSize(), onOpen = open, onNew = onNew, onScan = { homeScanning = true }, onPutAway = { putAway = true }, onReceipt = { receiptSource = true })
-                    else -> ListPane(vm, snap, market, Modifier.fillMaxSize(), tick, onOpen = open, onScan = { scanning = true }, onNew = onNew, onStore = onStore)
+                    else -> ListPane(vm, snap, market, Modifier.fillMaxSize(), tick, onOpen = open, onScan = { scanning = true }, onNew = onNew, onStore = onStore, onPrice = { pricePrompt = it })
                 }
                 // Keeps scrolled content from showing through the transparent status bar.
                 Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(p.bg).align(Alignment.TopCenter))
                 val picked by vm.justPicked.collectAsState()
-                ToastHost(vm, Modifier.align(Alignment.BottomCenter), lift = if (picked != null && !ime && view != AppViewModel.TAB_CASA) 72.dp else 0.dp)
+                ToastHost(vm, Modifier.align(Alignment.BottomCenter), lift = if ((picked != null || snap.items.any { it.onList && it.inCart }) && !ime && view != AppViewModel.TAB_CASA) 72.dp else 0.dp)
             }
             // The keyboard takes the bar's place while typing.
             if (!ime) BottomBar(view, wide, lowCount, hasUpdate, onTab = { vm.setTab(it) }, onSettings = { settings = true })
@@ -220,7 +219,7 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     editing?.let { id ->
         val item = snap.items.firstOrNull { it.id == id }
         if (item == null) editing = null
-        else ItemSheet(vm, item, markets, hidden = pickerCamera, onClose = { editing = null }, onPick = { m -> picker = id to m })
+        else ItemSheet(vm, item, markets, hidden = picker != null && pickerCamera, onClose = { editing = null }, onPick = { m -> picker = id to m })
     }
     picker?.let { (id, mId) ->
         val item = snap.items.firstOrNull { it.id == id }
@@ -238,22 +237,22 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
         if (market == null) pricePrompt = null
         else if (item != null) PricePrompt(vm, item, market, onClose = { pricePrompt = null })
     }
-    if (scanning) BarcodeScanner(onClose = { scanning = false }, onResult = { ean ->
+    if (scanning) BarcodeScanner(title = market?.let { "Pôr no carrinho · ${it.name}" } ?: "Ver preços em cada loja", onClose = { scanning = false }, onResult = { ean ->
         scanning = false
         if (market == null) { priceScan = ean; return@BarcodeScanner }
         vm.say("A procurar o código $ean…")
         scope.launch {
             when (val r = vm.scan(ean)) {
-                is AppViewModel.ScanResult.Matched -> if (r.needsPrice) pricePrompt = r.item.id
+                is AppViewModel.ScanResult.Matched -> {} // the bar shows it, with its quantity and price
                 is AppViewModel.ScanResult.Unknown -> { vm.dismissToast(); scanned = r }
             }
         }
     })
     if (whichStore) WhichStoreSheet(markets, onClose = { whichStore = false }) { m -> whichStore = false; vm.setView(m.id); inStore = true }
     if (inStore && market != null) MarketMode(vm, snap.items, market, onClose = { inStore = false }, onFinish = { inStore = false; vm.finishShopping() })
-    scanned?.let { r -> ScanLinkSheet(vm, r.ean, r.product, snap.items, market, onClose = { scanned = null }, onNeedsPrice = { pricePrompt = it }) }
+    scanned?.let { r -> ScanLinkSheet(vm, r.ean, r.product, snap.items, market, onClose = { scanned = null }) }
     priceScan?.let { ean -> PriceCheckSheet(vm, ean, snap.items, markets, onClose = { priceScan = null }) }
-    finished?.let { FinishedSheet(vm, it, market, onReceipt = { vm.closeFinished(); receiptSource = true }) }
+    finished?.let { FinishedSheet(vm, it, market, onReceipt = { vm.closeFinished(offerUndo = false); receiptSource = true }) }
     if (receiptSource) ReceiptSourceSheet(
         onPhoto = { receiptSource = false; receiptInput.takePhoto() },
         onImage = { receiptSource = false; receiptInput.pickImage() },
@@ -291,7 +290,9 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     linkQueue.firstOrNull()?.let { (ean, n, fromPutAway) ->
         LinkHomeSheet(vm, ean, n, snap.items) { item ->
             linkQueue = linkQueue.drop(1)
-            if (item != null) {
+            if (item == null) vm.say(if (n == 1) "Código ignorado: não foi contado" else "Código ignorado: $n embalagens não contadas", action = "Voltar") {
+                linkQueue = listOf(Triple(ean, n, fromPutAway)) + linkQueue
+            } else {
                 if (fromPutAway) {
                     val added = vm.putAwayMany(snap.items.firstOrNull { it.id == item.id } ?: item, n)
                     vm.say(if (added > 0) "${item.name}: +$added em casa" else "${item.name}: já contado nas compras")
@@ -304,15 +305,31 @@ fun ListScreen(vm: AppViewModel, snap: Snapshot) {
     }
 }
 
+/** The cart is at the end of the list: how many packs and how much so far, and a tap goes there. */
+@Composable
+private fun CartPeek(packs: Int, sum: Double, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        Modifier.padding(horizontal = 16.dp).fillMaxWidth().shadow(8.dp, RoundedCornerShape(14.dp)).background(p.surface, RoundedCornerShape(14.dp))
+            .border(1.dp, p.line, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 48.dp).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(Icons.Rounded.ShoppingCart, null, tint = p.ok, modifier = Modifier.size(20.dp))
+        Text("No carrinho: $packs" + if (sum > 0) " · ${eur(sum)}" else "", color = p.ink, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text("Ver", color = p.act, fontWeight = FontWeight.Bold)
+    }
+}
+
 /**
  * What just went into the cart, with its quantity at hand. It stays until the next item, until closed, or until
  * half a minute goes by without touching it, so there is time to put the real number in.
  */
 @Composable
-private fun PickedBar(item: Item, market: Market?, onQty: (Int) -> Unit, onClose: () -> Unit) {
+private fun PickedBar(item: Item, market: Market?, typing: Boolean, onTyping: (Boolean) -> Unit, onQty: (Int) -> Unit, onPrice: () -> Unit, onClose: () -> Unit) {
     val p = LocalPalette.current
     val n = cartCount(item)
-    LaunchedEffect(item.id, item.cartAt, n) { delay(30_000); onClose() }
+    LaunchedEffect(item.id, item.cartAt, n, typing) { if (!typing) { delay(30_000); onClose() } }
     Row(
         Modifier.padding(horizontal = 16.dp).fillMaxWidth().shadow(10.dp, RoundedCornerShape(14.dp)).background(p.surface, RoundedCornerShape(14.dp))
             .border(1.5.dp, p.ok, RoundedCornerShape(14.dp)).heightIn(min = 64.dp).padding(start = 14.dp, top = 6.dp, bottom = 6.dp),
@@ -321,12 +338,17 @@ private fun PickedBar(item: Item, market: Market?, onQty: (Int) -> Unit, onClose
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
             Text(item.name, color = p.ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val price = displayPrice(item, market?.id)
-            Text(
+            // No price here: it can be typed, but nothing interrupts the shopping to ask for it.
+            if (price == null && market != null) Text(
+                "Sem preço · escrever", color = p.act, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                modifier = Modifier.clickable(role = Role.Button, onClick = onPrice).padding(vertical = 8.dp),
+            )
+            else Text(
                 "no carrinho" + (price?.let { " · " + eur(it.price * n) } ?: ""),
                 color = p.ok, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        Stepper(n, onQty, item.name)
+        key(item.id) { Stepper(n, onQty, item.name, onTyping = onTyping) }
         Box(
             Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClose).semantics { contentDescription = "Fechar quantidade" },
             contentAlignment = Alignment.Center,
@@ -338,7 +360,7 @@ private fun PickedBar(item: Item, market: Market?, onQty: (Int) -> Unit, onClose
 @Composable
 private fun ListPane(
     vm: AppViewModel, snap: Snapshot, market: Market?, modifier: Modifier, tick: (Item) -> Unit,
-    onOpen: (String) -> Unit, onScan: () -> Unit, onNew: (String, Boolean) -> Unit, onStore: () -> Unit,
+    onOpen: (String) -> Unit, onScan: () -> Unit, onNew: (String, Boolean) -> Unit, onStore: () -> Unit, onPrice: (String) -> Unit,
 ) {
     val p = LocalPalette.current
     val markets = snap.meta.markets
@@ -359,14 +381,19 @@ private fun ListPane(
     val qty: (Item, Int) -> Unit = { it, n -> vm.setCartQty(it, n) }
     val pickedId by vm.justPicked.collectAsState()
     val picked = snap.items.firstOrNull { it.id == pickedId && it.onList && it.inCart }
+    var typing by remember { mutableStateOf(false) }
+    val grid = androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState()
+    val cartInView by remember { androidx.compose.runtime.derivedStateOf { grid.layoutInfo.visibleItemsInfo.any { it.key == "cart" } } }
+    val scope = rememberCoroutineScope()
 
     Box(modifier.fillMaxHeight()) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= 600.dp
             val full = StaggeredGridItemSpan.FullLine
             LazyVerticalStaggeredGrid(
+                state = grid,
                 columns = StaggeredGridCells.Fixed(if (wide) 2 else 1),
-                contentPadding = PaddingValues(start = if (wide) 8.dp else 0.dp, end = if (wide) 8.dp else 0.dp, bottom = if (picked != null) 200.dp else 120.dp),
+                contentPadding = PaddingValues(start = if (wide) 8.dp else 0.dp, end = if (wide) 8.dp else 0.dp, bottom = if (picked != null || groups.cart.isNotEmpty()) 200.dp else 120.dp),
                 modifier = Modifier.fillMaxSize().widthIn(max = 1100.dp).align(Alignment.TopCenter),
             ) {
                 item(span = full, key = "header") {
@@ -434,7 +461,12 @@ private fun ListPane(
             }
         }
         Column(Modifier.align(Alignment.BottomCenter)) {
-            if (picked != null && !WindowInsets.isImeVisible) PickedBar(picked, market, onQty = { n -> qty(picked, n) }, onClose = { vm.closePicked() })
+            val ime = WindowInsets.isImeVisible
+            // Typing the quantity opens the keyboard too: the bar must not go away with its own question.
+            if (picked != null && (!ime || typing)) PickedBar(picked, market, typing, { typing = it }, onQty = { n -> qty(picked, n) }, onPrice = { onPrice(picked.id) }, onClose = { vm.closePicked() })
+            else if (!ime && groups.cart.isNotEmpty() && !cartInView) CartPeek(groups.cart.sumOf { cartCount(it) }, cartTotal.sum) {
+                scope.launch { grid.animateScrollToItem((grid.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) }
+            }
             AddBar(snap.items, markets, Modifier, onScan = onScan, onOpen = onOpen) { text, existing ->
                 // Known items come straight back with their brands; a new name opens the new-item sheet.
                 val known = existing ?: snap.items.firstOrNull { it.nameKey == nameKey(text) }
@@ -688,13 +720,14 @@ fun ItemRow(item: Item, markets: List<Market>, view: String?, done: Boolean, onT
                 "stock baixo · ${item.stock ?: 0} de ${item.minStock}", color = p.warn, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(top = 3.dp).border(1.dp, p.warn, CircleShape).padding(horizontal = 8.dp, vertical = 1.dp),
             )
+            // Under the name, which keeps the width it needs on a narrow screen.
+            if (done && onQty != null) Box(Modifier.padding(top = 6.dp)) { Stepper(cartCount(item), onQty, item.name) }
             if (view == null) MarketBadges(item, markets)
             if (perUnitWins) Text(
                 "Mais barato ${pt.felipe.compras.logic.perUnitPhrase(price)} · embalagem diferente", color = p.ok, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(top = 3.dp),
             )
         }
-        if (done && onQty != null) Stepper(cartCount(item), onQty, item.name)
         if (price != null) Box(Modifier.padding(vertical = 8.dp)) {
             PriceTag(price, if (view == null) markets.firstOrNull { it.id == price.market } else null, perUnitWins = perUnitWins)
         }
@@ -734,10 +767,10 @@ private fun AddBar(items: List<Item>, markets: List<Market>, modifier: Modifier,
                     for (s in suggestions) {
                         Column(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                                .clickable { if (s.onList && !s.inCart) onOpen(s.id) else onAdd(s.name, s); text = "" }.padding(horizontal = 12.dp, vertical = 10.dp),
+                                .clickable { if (s.onList) onOpen(s.id) else onAdd(s.name, s); text = "" }.padding(horizontal = 12.dp, vertical = 10.dp),
                         ) {
                             Text(s.name, fontWeight = FontWeight.Medium, color = p.ink)
-                            if (s.onList && !s.inCart) Text("já está na lista · toca para abrir", fontSize = 13.sp, color = p.ok)
+                            if (s.onList) Text(if (s.inCart) "no carrinho: ${cartCount(s)} · toca para abrir" else "já está na lista · toca para abrir", fontSize = 13.sp, color = p.ok)
                             else Text(remembered(s, markets).ifBlank { s.category }, fontSize = 13.sp, color = p.muted)
                         }
                     }
@@ -833,10 +866,12 @@ fun PrimaryButton(label: String, small: Boolean = false, enabled: Boolean = true
 
 /** − n + for packs. Big enough to hit with a thumb while pushing a trolley; tap the number to type it (12 yogurts). */
 @Composable
-fun Stepper(n: Int, onChange: (Int) -> Unit, label: String, min: Int = 0) {
+fun Stepper(n: Int, onChange: (Int) -> Unit, label: String, min: Int = 0, max: Int = 99, onTyping: ((Boolean) -> Unit)? = null) {
     val p = LocalPalette.current
     var typing by remember { mutableStateOf(false) }
-    if (typing) NumberDialog("Quantos?", label, n, min..999, onDismiss = { typing = false }) { typing = false; onChange(it) }
+    // [onTyping] says when the number is being typed, so what is around it (camera, timers) can wait.
+    if (typing && onTyping != null) androidx.compose.runtime.DisposableEffect(Unit) { onTyping(true); onDispose { onTyping(false) } }
+    if (typing) NumberDialog("Quantos?", label, n, min..max, onDismiss = { typing = false }) { typing = false; onChange(it) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.height(48.dp).clip(RoundedCornerShape(10.dp)).background(p.surface).border(1.5.dp, p.act, RoundedCornerShape(10.dp)),
@@ -853,7 +888,7 @@ fun Stepper(n: Int, onChange: (Int) -> Unit, label: String, min: Int = 0) {
         )
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(44.dp, 48.dp).clickable(role = Role.Button) { onChange(n + 1) }
+            modifier = Modifier.size(44.dp, 48.dp).clickable(enabled = n < max, role = Role.Button) { onChange(n + 1) }
                 .semantics { contentDescription = "Mais $label" },
         ) { Text("+", color = p.act, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
     }

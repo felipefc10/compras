@@ -84,7 +84,7 @@ fun ProductCard(p: Product) {
     }
 }
 
-/** Asked when an item without a price at this market goes into the cart. Optionally reads the barcode to save the exact product. */
+/** Asked for from the cart, for an item without a price at this market. Optionally reads the barcode to save the exact product. */
 @Composable
 fun PricePrompt(vm: AppViewModel, item: Item, market: Market, onClose: () -> Unit) {
     val pal = LocalPalette.current
@@ -100,7 +100,6 @@ fun PricePrompt(vm: AppViewModel, item: Item, market: Market, onClose: () -> Uni
         Column(Modifier.fillMaxWidth().background(pal.surface, RoundedCornerShape(20.dp)).padding(20.dp).imePadding()) {
             Text("QUANTO CUSTA?", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = pal.ink)
             Text("${item.name} no ${market.name}. Fica guardado para a próxima vez.", color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
-            // The price is asked right after ticking: the quantity is here too, so one question doesn't hide the other.
             if (item.onList && item.inCart) LineStepper("Quantos?", "no carrinho", pt.felipe.compras.logic.cartCount(item), { vm.setCartQty(item, it) }, low = 1)
             product?.let { ProductCard(it); Spacer(Modifier.height(10.dp)) }
             if (looking) Text("A procurar o produto…", color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
@@ -165,7 +164,7 @@ fun ScanWide(label: String, onClick: () -> Unit) {
 /** A barcode the list doesn't know yet: say which item it is (remembered from then on), or add it as a new item. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScanLinkSheet(vm: AppViewModel, ean: String, found: Product?, items: List<Item>, market: Market?, onClose: () -> Unit, onNeedsPrice: (String) -> Unit = {}, packs: Int? = null, onLinked: (String) -> Unit = {}) {
+fun ScanLinkSheet(vm: AppViewModel, ean: String, found: Product?, items: List<Item>, market: Market?, onClose: () -> Unit, packs: Int? = null, looking: Boolean = false, onLinked: (String) -> Unit = {}) {
     val pal = LocalPalette.current
     var price by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
@@ -191,14 +190,18 @@ fun ScanLinkSheet(vm: AppViewModel, ean: String, found: Product?, items: List<It
         vm.linkScan(it.id, named(it.name), typedPrice, packs)
         onLinked(it.id)
         onClose()
-        // In the store and still no price: ask, as ticking it by hand does.
-        if (market != null && typedPrice == null && found?.price == null && pt.felipe.compras.logic.priceAt(it, market.id) == null) onNeedsPrice(it.id)
     }
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = pal.surface) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             Text("QUE ITEM É?", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = pal.ink)
             Text("Fica ligado a este código: da próxima vez basta ler.", color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
+            // Until the store answers: linking now would save the item without its product.
+            if (looking) {
+                Text("A procurar o produto…", color = pal.muted)
+                TextButton(onClick = onClose, modifier = Modifier.padding(top = 8.dp)) { Text("Cancelar") }
+                return@Column
+            }
             if (found != null) ProductCard(found)
             else Text("Código $ean: as lojas não o conhecem.", color = pal.muted, fontSize = 14.sp)
             if (needsPrice) Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -235,7 +238,6 @@ fun ScanLinkSheet(vm: AppViewModel, ean: String, found: Product?, items: List<It
                 val id = vm.addScanned(newName, named(newName), typedPrice, packs)
                 onLinked(id)
                 onClose()
-                if (needsPrice && typedPrice == null) onNeedsPrice(id)
             }
             TextButton(onClick = onClose, modifier = Modifier.padding(top = 8.dp)) { Text("Cancelar") }
         }

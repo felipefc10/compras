@@ -86,6 +86,7 @@ import pt.felipe.compras.logic.shelves
 import androidx.compose.runtime.key
 
 /** What's at home: low items first, then by category, each with − count +. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun CasaPane(
     vm: AppViewModel, snap: Snapshot, modifier: Modifier, onOpen: (String) -> Unit, onNew: (String, Boolean) -> Unit,
@@ -130,7 +131,10 @@ fun CasaPane(
                                 },
                                 color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp),
                             )
-                            Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            androidx.compose.foundation.layout.FlowRow(
+                                Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlineAction(Icons.Rounded.QrCodeScanner, "Gastei", onScan)
                                 OutlineAction(Icons.Rounded.QrCodeScanner, "Arrumar compras", onPutAway)
                                 OutlineAction(Icons.Rounded.ReceiptLong, "Ler talão", onReceipt)
                             }
@@ -160,9 +164,9 @@ fun CasaPane(
                             "Juntos contam como um só: ${(keep.stock ?: 0) + (other.stock ?: 0)} em casa, com as marcas de ambos.",
                             color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PrimaryButton("Juntar em ${keep.name}", small = true) { vm.merge(keep, other) }
-                            GhostButton("São diferentes", Modifier.width(150.dp)) { vm.notSame(keep, other) }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PrimaryButton("Juntar em ${keep.name}", modifier = Modifier.fillMaxWidth()) { vm.merge(keep, other) }
+                            GhostButton("São diferentes", Modifier.fillMaxWidth()) { vm.notSame(keep, other) }
                         }
                     }
                 }
@@ -353,7 +357,7 @@ fun FinishedSheet(vm: AppViewModel, lines: List<Restock>, market: Market?, onRec
     val total = remember(lines) { cartTotal(lines.map { it.item }, market?.id) }
     val tracked = lines.filter { it.after != null }
     val others = lines.size - tracked.size
-    ModalBottomSheet(onDismissRequest = vm::closeFinished, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
+    ModalBottomSheet(onDismissRequest = { vm.closeFinished() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.surface) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             Text("COMPRAS TERMINADAS", fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = p.ink)
             Text(

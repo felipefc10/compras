@@ -95,10 +95,18 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
     var have by remember { mutableIntStateOf(0) }
     var min by remember { mutableIntStateOf(if (forStock) 1 else 0) }
 
+    // The product is in your hand: its barcode chooses it, and stays linked to the new item.
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var scanning by remember { mutableStateOf(false) }
+    var code by remember { mutableStateOf("") }
+    var hand by remember { mutableStateOf<Product?>(null) }
+    var known by remember { mutableStateOf<Product?>(null) }
+    var note by remember { mutableStateOf<String?>(null) }
+
     // Open on the results, not the keyboard: the name is already typed.
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    val quiet = quietOpen(Unit)
+    val quiet = quietOpen(scanning)
 
     // Search after typing stops, and whenever the market changes.
     LaunchedEffect(name, searchAt) {
@@ -113,13 +121,6 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
         loading = false
     }
 
-    // The product is in your hand: its barcode chooses it, and stays linked to the new item.
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var scanning by remember { mutableStateOf(false) }
-    var code by remember { mutableStateOf("") }
-    var hand by remember { mutableStateOf<Product?>(null) }
-    var known by remember { mutableStateOf<Product?>(null) }
-    var note by remember { mutableStateOf<String?>(null) }
     fun look(ean: String) {
         code = ean; hand = null; known = null
         if (choice is Choice.Pick) choice = Choice.NameOnly
@@ -219,7 +220,7 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
             HorizontalDivider(color = p.line)
             Column(Modifier.padding(16.dp)) {
                 if (forStock) {
-                    LineStepper("Tenho", "embalagens em casa", have, { have = it })
+                    LineStepper("Tenho", "embalagens em casa", have, { have = it }, max = 999)
                     LineStepper("Mínimo", "abaixo disto vai para a lista", min, { min = it })
                 } else LineStepper("Quantos?", "embalagens a comprar", qty, { qty = it }, low = 1)
                 Spacer(Modifier.height(10.dp))
@@ -238,14 +239,14 @@ fun NewItemSheet(vm: AppViewModel, initialName: String, items: List<Item>, marke
 }
 
 @Composable
-fun LineStepper(label: String, hint: String, n: Int, onChange: (Int) -> Unit, low: Int = 0) {
+fun LineStepper(label: String, hint: String, n: Int, onChange: (Int) -> Unit, low: Int = 0, max: Int = 99) {
     val p = LocalPalette.current
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(label, color = p.ink, fontWeight = FontWeight.Medium)
             Text(hint, color = p.muted, fontSize = 13.sp)
         }
-        Stepper(n, onChange, label, min = low)
+        Stepper(n, onChange, label, min = low, max = max)
     }
 }
 

@@ -143,6 +143,7 @@ fun MarketMode(vm: AppViewModel, items: List<Item>, market: Market, onClose: () 
     var linking by remember { mutableStateOf<Unlinked?>(null) }
     var pricing by remember { mutableStateOf<String?>(null) }
     var finding by remember { mutableStateOf(false) }
+    var typing by remember { mutableStateOf(false) } // a quantity being typed: nothing else may be read meanwhile
     var leaving by remember { mutableStateOf<(() -> Unit)?>(null) } // asked to go with codes still unnamed
     val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70) }.getOrNull() }
     DisposableEffect(Unit) {
@@ -159,7 +160,7 @@ fun MarketMode(vm: AppViewModel, items: List<Item>, market: Market, onClose: () 
     val missing = remember(groups) { groups.sections.flatMap { it.second } + groups.elsewhere }
     val total = remember(cart, market.id) { cartTotal(cart, market.id) }
     // The camera rests while a sheet or the price question is open (they may use the camera themselves).
-    val paused = linking != null || pricing != null || finding || leaving != null
+    val paused = linking != null || pricing != null || finding || typing || leaving != null
 
     fun onCode(ean: String) {
         if (paused || !tally.accept(ean, System.currentTimeMillis())) return
@@ -183,7 +184,7 @@ fun MarketMode(vm: AppViewModel, items: List<Item>, market: Market, onClose: () 
     fun take(item: Item) {
         if (item.onList && !item.inCart) {
             flash = Flash.Added(item.id, item.name, undo = { vm.patch(item.id, mapOf("inCart" to false, "cartQty" to item.cartQty, "cartAt" to item.cartAt)) })
-            if (vm.toggleCart(item)) pricing = item.id
+            vm.toggleCart(item)
         } else flash = Flash.Added(item.id, item.name, vm.pickedUp(item).undo)
     }
 
@@ -196,14 +197,14 @@ fun MarketMode(vm: AppViewModel, items: List<Item>, market: Market, onClose: () 
                 CameraArea(
                     market, paused, flash, picked, m, onCode = ::onCode, onClose = { leave(onClose) },
                     onUndo = { (flash as? Flash.Added)?.undo?.invoke(); flash = null },
-                    onQty = { n -> picked?.let { vm.setCartQty(it, n) }; if (n < 1) flash = null },
+                    onQty = { n -> picked?.let { vm.setCartQty(it, n) }; if (n < 1) flash = null }, onTyping = { typing = it },
                     onUnknown = { ean -> linking = unlinked.firstOrNull { it.ean == ean } },
                 )
             }
             val receipt: @Composable (Modifier) -> Unit = { m ->
                 Receipt(
                     m, market, cart, missing, unlinked, total.sum, total.missing, wide,
-                    onQty = { it, n -> vm.setCartQty(it, n) },
+                    hidden = groups.hidden, onQty = { it, n -> vm.setCartQty(it, n) }, onTyping = { typing = it },
                     onTick = { take(it) },
                     onPrice = { pricing = it.id },
                     onLink = { linking = it },
@@ -226,7 +227,7 @@ fun MarketMode(vm: AppViewModel, items: List<Item>, market: Market, onClose: () 
     // A code linked to an item (or added as a new one) no longer waits on the receipt.
     LaunchedEffect(items) { unlinked.removeAll { findByEan(items, it.ean, market.id) != null } }
     linking?.let { u ->
-        ScanLinkSheet(vm, u.ean, u.product, items, market, packs = u.packs, onClose = { linking = null }, onNeedsPrice = { pricing = it }, onLinked = { id ->
+        ScanLinkSheet(vm, u.ean, u.product, items, market, packs = u.packs, looking = u.looking, onClose = { linking = null }, onLinked = { id ->
             // Undoing takes it out of the cart (and off the list, if it wasn't there); the code stays linked.
             val before = items.firstOrNull { it.id == id }
             flash = Flash.Added(id, before?.name.orEmpty(), undo = {
@@ -300,7 +301,7 @@ private fun FindSheet(items: List<Item>, missing: List<Item>, onClose: () -> Uni
 @Composable
 private fun CameraArea(
     market: Market, paused: Boolean, flash: Flash?, picked: Item?, modifier: Modifier,
-    onCode: (String) -> Unit, onClose: () -> Unit, onUndo: () -> Unit, onQty: (Int) -> Unit, onUnknown: (String) -> Unit,
+    onCode: (String) -> Unit, onClose: () -> Unit, onUndo: () -> Unit, onQty: (Int) -> Unit, onTyping: (Boolean) -> Unit, onUnknown: (String) -> Unit,
 ) {
     val p = LocalPalette.current
     var typing by remember { mutableStateOf(false) }
@@ -362,7 +363,7 @@ private fun CameraArea(
                 )
                 if (f is Flash.Added) {
                     // The quantity is set right here, on what was just picked up.
-                    if (picked != null) Stepper(cartCount(picked), onQty, picked.name)
+                    if (picked != null) androidx.compose.runtime.key(picked.id) { Stepper(cartCount(picked), onQty, picked.name, onTyping = onTyping) }
                     IconButton(onClick = onUndo) { Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Desfazer", tint = Color.White) }
                 } else Spacer(Modifier.width(14.dp))
             }
@@ -373,8 +374,8 @@ private fun CameraArea(
 @Composable
 private fun Receipt(
     modifier: Modifier, market: Market, cart: List<Item>, missing: List<Item>, unlinked: List<Unlinked>,
-    total: Double, unpriced: Int, wide: Boolean,
-    onQty: (Item, Int) -> Unit, onTick: (Item) -> Unit, onPrice: (Item) -> Unit, onLink: (Unlinked) -> Unit,
+    total: Double, unpriced: Int, wide: Boolean, hidden: Int,
+    onQty: (Item, Int) -> Unit, onTyping: (Boolean) -> Unit, onTick: (Item) -> Unit, onPrice: (Item) -> Unit, onLink: (Unlinked) -> Unit,
     onDrop: (Unlinked) -> Unit, onFind: () -> Unit, onFinish: () -> Unit,
 ) {
     val p = LocalPalette.current
@@ -402,7 +403,7 @@ private fun Receipt(
                     for (u in unlinked) item(key = "u-${u.ean}") { UnlinkedRow(u, onDrop = { onDrop(u) }) { onLink(u) } }
                 }
                 for (it in cart) item(key = "c-${it.id}") {
-                    CartRow(it, market) { n -> onQty(it, n) }
+                    CartRow(it, market, onTyping) { n -> onQty(it, n) }
                     if (priceAt(it, market.id) == null) Text(
                         "Sem preço aqui · toca para escrever", color = p.act, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(start = 16.dp, bottom = 8.dp).heightIn(min = 32.dp).clickable(role = Role.Button) { onPrice(it) }.padding(vertical = 6.dp),
@@ -416,6 +417,13 @@ private fun Receipt(
                     }
                 } else if (cart.isNotEmpty()) item(key = "done") {
                     Text("Tens tudo o que estava na lista para aqui.", color = p.ok, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp))
+                }
+                // Not silently left out: something may be tied to another store by mistake.
+                if (hidden > 0) item(key = "hidden") {
+                    Text(
+                        if (hidden == 1) "Mais 1 item da lista só está marcado para outros mercados." else "Mais $hidden itens da lista só estão marcados para outros mercados.",
+                        color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(16.dp),
+                    )
                 }
             }
             // Things without a code (fruit, bread) by name, and the way out of the shop.
@@ -463,7 +471,7 @@ private fun Label(text: String, color: Color, top: androidx.compose.ui.unit.Dp =
 
 /** One line of the receipt: packs × name, how many are still missing, the line's price. */
 @Composable
-private fun CartRow(item: Item, market: Market, onQty: (Int) -> Unit) {
+private fun CartRow(item: Item, market: Market, onTyping: (Boolean) -> Unit, onQty: (Int) -> Unit) {
     val p = LocalPalette.current
     val n = cartCount(item)
     val planned = plannedQty(item)
@@ -483,7 +491,7 @@ private fun CartRow(item: Item, market: Market, onQty: (Int) -> Unit) {
                 color = p.muted, fontSize = 13.sp,
             )
         }
-        Stepper(n, onQty, item.name)
+        Stepper(n, onQty, item.name, onTyping = onTyping)
         Text(
             price?.let { eur(it.price * n) } ?: "", textAlign = androidx.compose.ui.text.style.TextAlign.End,
             style = TextStyle(fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = p.ink),
@@ -502,10 +510,14 @@ private fun MissingRow(item: Item, market: Market, onTick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         CheckCircle(false)
-        Text(
-            item.name + plannedQty(item).let { if (it > 1) " × $it" else "" }, color = p.ink, fontSize = 16.sp,
-            modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+        // Which one to take: brand, size and note, as in the list. The quantity never gives way to a long name.
+        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+            Text(item.name, color = p.ink, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val what = price?.product?.let { r -> listOf(r.name.takeIf { it != item.name }.orEmpty(), r.size).filter { it.isNotBlank() }.joinToString(" · ") }.orEmpty()
+            if (what.isNotBlank()) Text(what, color = p.muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (item.note.isNotBlank()) Text(item.note, color = p.warn, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        plannedQty(item).let { if (it > 1) Text("× $it", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 16.sp) }
         if (price != null) Text(eur(price.price), color = p.muted, fontSize = 14.sp)
     }
 }
