@@ -122,7 +122,10 @@ fun parseReceipt(rows: List<String>): Receipt {
     // Prices that lost their comma are put right only if the receipt then adds up; otherwise they may be sizes.
     val (repaired, repairs) = readRows(rows, repair = true)
     if (repairs == 0 || addsUp(repaired)) return repaired
-    return readRows(rows, repair = false).first.takeIf(::addsUp) ?: repaired.copy(doubts = repaired.doubts + repairs)
+    // A size taken for a price makes the lines cost too much. Too little means another row was missed: the repair stands.
+    val due = repaired.subtotal ?: repaired.total
+    val tooMuch = due != null && repaired.lines.sumOf { it.price } + repaired.deposits > due
+    return readRows(rows, repair = false).first.takeIf { tooMuch && addsUp(it) } ?: repaired.copy(doubts = repaired.doubts + repairs)
 }
 
 /** One reading of the rows, and how many prices got their comma back ([repair]). */
@@ -178,8 +181,9 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
         val computed = r2(n * unit)
         val price = printed ?: computed
         val packs = if (weighed) 1 else n.toInt().coerceIn(1, 99)
-        out += ReceiptLine(name, packs, price, r2(price / packs), weighed, unit.takeIf { weighed })
-        if (printed != null) { if (kotlin.math.abs(printed - computed) > 0.02) { alt[out.lastIndex] = computed; doubts++ } else agree++ }
+        val agrees = kotlin.math.abs(price - computed) <= 0.02
+        out += ReceiptLine(name, packs, price, r2(price / packs), weighed, unit.takeIf { weighed && agrees })
+        if (printed != null) { if (!agrees) { alt[out.lastIndex] = computed; doubts++ } else agree++ }
         pendingName = null; pendingQty = null
     }
 
@@ -231,9 +235,8 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
                 if (k.contains("deposito")) deposits += last
                 else if (n > 0 && name.count(Char::isLetter) >= 3) {
                     // Only one amount for several packs: the unit price or the total was lost. The tax letter follows the total.
-                    // One pack has no unit price: a number before the total is a size in the name.
-                    if (unit != null && n == 1 && unit != last) { out += ReceiptLine(lettersO(PRICE_END.replace(row, "").replace(COUNTED_START, "").trim()), 1, last, last); pendingName = null }
-                    else if (unit != null) counted(lettersO(name), n.toDouble(), false, unit, last)
+                    codedRows++
+                    if (unit != null) counted(lettersO(name), n.toDouble(), false, unit, last)
                     else {
                         val bare = n > 1 && !Regex("""[A-Z]$""").containsMatchIn(row)
                         if (n > 1) doubts++
@@ -264,7 +267,10 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
             if (n > 0 && (fits || gap.length > 1)) {
                 val name = plain(VAT_MARK.replace(before.trim(), ""))
                 if (k.contains("deposito")) deposits += printed ?: r2(n * unit)
-                else if (name.count(Char::isLetter) >= 3) counted(lettersO(name), n, weighed, unit, printed)
+                else if (name.count(Char::isLetter) >= 3) {
+                    if (coded != null && coded.containsMatchIn(row)) codedRows++
+                    counted(lettersO(name), n, weighed, unit, printed)
+                }
                 continue
             }
         }
@@ -287,7 +293,6 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
             val n = num(q.groupValues[1])
             val weighed = unit == "kg" || unit == "g" || n % 1.0 != 0.0
             val packs = if (weighed) 1 else n.toInt().coerceIn(1, 99)
-            val perKg = num(q.groupValues[3]).takeIf { weighed && unit != "g" }
             val name = row.substring(q.range.last + 1).let { PRICE_END.replace(it, "") }.replace(Regex("""(?i)euro?\s*(/\s*kg)?"""), "").trim()
             // A price at the end only counts as the line total if it comes after "N x unit".
             val endPrice = PRICE_END.find(row)?.takeIf { it.range.first > q.range.last }?.groupValues?.get(1)?.let(::num)
@@ -296,6 +301,7 @@ private fun readRows(rows: List<String>, repair: Boolean): Pair<Receipt, Int> {
             // Printed total and packs x price disagree: one of them was misread. Keep the printed one; the
             // receipt's own total decides below.
             val other = computed.takeIf { endPrice != null && kotlin.math.abs(endPrice - computed) > 0.02 }
+            val perKg = num(q.groupValues[3]).takeIf { weighed && unit != "g" && other == null }
             if (name.count(Char::isLetter) >= 3) {
                 out += ReceiptLine(name.trim(), packs, lineTotal, r2(lineTotal / packs), weighed, perKg); pendingName = null
                 other?.let { alt[out.lastIndex] = it }; continue
@@ -390,23 +396,6 @@ enum class Match { LEARNED, GUESS, NONE }
 data class Matched(val line: ReceiptLine, val item: Item?, val how: Match, val tick: Boolean = how != Match.NONE)
 
 /**
- * A learned receipt name without what older versions read into it: the packs and unit price ("4 q ralado fundir 1 95"
- * is "q ralado fundir"), or the tax letter ("e azeitona ver sc 165g 2 x 1 29" is "azeitona ver sc 165g").
- * Names without those at the start stay whole: the numbers in "fraldas dodot 4 54" or "vinho tinto 0 75" are sizes.
- */
-internal fun receiptName(alias: String): String {
-    val packs = Regex("""^(\d{1,2}) ?(?=[a-z])""").find(alias)
-    val letter = Regex("""^[a-i] (?=9?[a-z\d]{2})""").find(alias)
-    val name = when {
-        // One pack has no unit price on the receipt, so a number at its end is part of the name.
-        packs != null -> alias.substring(packs.range.last + 1).let { if (packs.groupValues[1].toInt() > 1) it.replace(Regex("""\s\d{1,3} \d{2}$"""), "") else it }
-        letter != null -> alias.substring(letter.range.last + 1).replace(Regex("""\s\d{1,2} x \d{1,3} \d{2}$"""), "").replace(Regex("""^9(?=[a-z]{2})"""), "")
-        else -> alias
-    }
-    return name.replace(Regex("""(?<=[a-z]{3})0\b"""), "o").trim()
-}
-
-/**
  * Which item each receipt line is. [open] = items just bought and not yet confirmed by a receipt (item id to packs):
  * what you ticked or scanned in the shop is surer than a name read off the receipt, so those come first.
  * Then learned receipt names (exact), then the item sharing the most words; otherwise unknown.
@@ -422,8 +411,7 @@ fun matchReceipt(r: Receipt, items: List<Item>, open: Map<String, Int> = emptyMa
     val words = r.lines.map { line -> coreWords(line.text).filter { it.length >= 3 }.toSet() }
     // The items that learned each line's receipt name. Two items with the same one means it was once confirmed on
     // the wrong item: then the one that shares more words is suggested, and nothing is ticked.
-    val names = items.map { item -> item.aliases.map(::receiptName).toSet() }
-    val learners = keys.map { k -> items.indices.filter { k in items[it].aliases }.ifEmpty { items.indices.filter { k in names[it] } } }
+    val learners = keys.map { k -> items.indices.filter { k in items[it].aliases } }
     val out = arrayOfNulls<Matched>(r.lines.size)
     val left = open.toMutableMap() // packs of each cart item not yet given to a line
     fun give(i: Int, item: Item, how: Match) {

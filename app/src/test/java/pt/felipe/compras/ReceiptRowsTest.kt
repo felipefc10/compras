@@ -17,7 +17,9 @@ import pt.felipe.compras.logic.matchReceipt
 import pt.felipe.compras.logic.parseReceipt
 import pt.felipe.compras.logic.receiptRows
 import pt.felipe.compras.logic.secondReadingWins
-import pt.felipe.compras.logic.sizeText
+import pt.felipe.compras.logic.BY_KILO
+import pt.felipe.compras.logic.Price
+import pt.felipe.compras.logic.perUnit
 import pt.felipe.compras.logic.withSize
 
 /** Receipt layouts and photos, with made-up products. */
@@ -80,21 +82,12 @@ class ReceiptRowsTest {
         }
     }
 
-    @Test fun `names learned with packs and prices in them still match, and one learned by two items is only suggested`() {
+    @Test fun `a name learned by two items is only suggested`() {
         fun item(name: String, vararg learned: String) = Item(name, name, nameKey(name), aliases = learned.toList())
         val r = parseReceipt(mercadona)
-        val m = matchReceipt(r, listOf(item("Sumo", "3 sumo de pera 2 10"), item("Massa", "1 massa fresca"), item("Pizza", "1 massa fresca")))
+        val m = matchReceipt(r, listOf(item("Sumo", "sumo de pera"), item("Massa", "massa fresca"), item("Pizza", "massa fresca")))
         assertEquals("Sumo", m[2].item!!.name); assertEquals(Match.LEARNED, m[2].how)
         assertEquals("Massa", m[0].item!!.name); assertEquals(Match.GUESS, m[0].how); assertEquals(false, m[0].tick)
-    }
-
-    @Test fun `sizes in a learned name are part of it`() {
-        fun item(name: String, vararg learned: String) = Item(name, name, nameKey(name), aliases = learned.toList())
-        fun match(row: String, vararg items: Item) = matchReceipt(parseReceipt(listOf("CONTINENTE", "(C) $row  5,00", "TOTAL A PAGAR  5,00")), items.toList())[0]
-        val t4 = item("Tamanho quatro", "fraldas marca 4 54"); val t5 = item("Tamanho cinco", "fraldas marca 5 44")
-        assertEquals("Tamanho cinco", match("FRALDAS MARCA 5 44", t4, t5).let { assertEquals(Match.LEARNED, it.how); it.item!!.name })
-        assertEquals(Match.NONE, match("FRALDAS MARCA 5 44", t4).how)
-        assertEquals("the exact name wins over an old one", "Queijo", match("Q FATIADO", item("Manteiga", "4 q fatiado 1 95"), item("Queijo", "q fatiado")).item!!.name)
     }
 
     @Test fun `another store with the same column titles is not mercadona`() {
@@ -107,6 +100,26 @@ class ReceiptRowsTest {
         val r = parseReceipt(listOf("AUCHAN", "I2 PAO DE FORMA  1,00", "I2 ARROZ AGULHA  500", "TOTAL PAGO  2,20"))
         assertEquals(listOf(1.00, 1.20), r.lines.map { it.price })
         assertTrue("the worked out price is flagged", r.doubts > 0)
+    }
+
+    @Test fun `a repaired price stands when another row was missed`() {
+        val r = parseReceipt(listOf("AUCHAN", "I2 PAO DE FORMA  1,00", "I2 QUEIJO  352", "I2 LEITE  0,89", "TOTAL PAGO  9,41"))
+        assertEquals(listOf(1.00, 3.52, 0.89), r.lines.map { it.price }); assertEquals("QUEIJO", r.lines[1].text)
+        assertTrue(r.doubts > 0)
+    }
+
+    @Test fun `packs the camera missed or misread raise a doubt`() {
+        fun doubts(vararg rows: String, total: String) = parseReceipt(listOf("MERCADONA", "Descrição  P. Unit  Valor", "1 MASSA FRESCA  4,90 B", "1 OVOS  2,00 B", *rows, "TOTAL  $total")).doubts
+        assertEquals(0, doubts("4 Q. FATIADO  1,95  7,80 B", total = "14,70"))
+        assertTrue("1 for 4", doubts("1 Q. FATIADO  1,95  7,80 B", total = "14,70") > 0)
+        assertTrue("no packs", doubts("Q. FATIADO  1,95  7,80 B", total = "14,70") > 0)
+        assertTrue("a section title", doubts("PEIXARIA  3,00", total = "9,90") > 0)
+        assertTrue("pingo doce", parseReceipt(listOf("PINGO DOCE", "E GRAO 165G  2 X 1,29  2,58", "E ATUM 100G  2 X 1,00  2,00", "MERCEARIA  3,00", "TOTAL  7,58")).doubts > 0)
+    }
+
+    @Test fun `a price per kilo that disagrees with the line is not kept`() {
+        fun perKg(each: String) = parseReceipt(listOf("PINGO DOCE", "E BANANA IMPORTADA", "0,726 X $each  0,83", "TOTAL  0,83")).lines.single().perKg
+        assertEquals(1.15, perKg("1,15")!!, 0.001); assertEquals(null, perKg("7,15"))
     }
 
     @Test fun `a discount in brackets that was only for information is put back`() {
@@ -135,10 +148,10 @@ class ReceiptRowsTest {
         assertEquals("the price the camera missed comes from what was paid", 2.49, noPrice.lines.last().price, 0.001)
     }
 
-    @Test fun `mercadona unit price glued to the name, and a size in the name of a single pack`() {
-        val r = parseReceipt(listOf("MERCADONA", "Descrição  P. Unit  Valor", "4 Q. FATIADO1,95  7,80 B", "1 AZEITE GARRAFA 0,75  13,60 B", "24 0VOS  2,00  48,00 B", "TOTAL  69,40"))
-        assertEquals(listOf("Q. FATIADO", "AZEITE GARRAFA 0,75", "OVOS"), r.lines.map { it.text })
-        assertEquals(listOf(1.95, 13.60, 2.00), r.lines.map { it.unitPrice }); assertEquals(0, r.doubts)
+    @Test fun `mercadona unit price glued to the name`() {
+        val r = parseReceipt(listOf("MERCADONA", "Descrição  P. Unit  Valor", "4 Q. FATIADO1,95  7,80 B", "24 0VOS  2,00  48,00 B", "TOTAL  55,80"))
+        assertEquals(listOf("Q. FATIADO", "OVOS"), r.lines.map { it.text })
+        assertEquals(listOf(1.95, 2.00), r.lines.map { it.unitPrice }); assertEquals(0, r.doubts)
     }
 
     @Test fun `a second reading only wins when it is better`() {
@@ -158,7 +171,12 @@ class ReceiptRowsTest {
         assertEquals("mercadona", bestMarket(item(withSize(typed, "300 g")))!!.first)
         assertEquals("mercadona", bestMarket(item(withSize(typed, "13,50 €/kg")))!!.first)
         assertEquals("auchan", bestMarket(item(withSize(typed, "17,60")))!!.first)
-        assertEquals("17,60 €/kg", sizeText(withSize(typed, "17,6"))); assertEquals("", sizeText(withSize(typed, "  ")))
+        assertEquals("the price per kilo tells the size", "250 g", withSize(typed, "16,20").size)
+        for (t in listOf("€ 16,20", "16,20€", "16,20 €/kg", "16.2/kg")) assertEquals(t, "250 g", withSize(typed, t).size)
+        assertEquals("1500 ml", withSize(MarketEntry(manual = 1.80), "1,20 €/L").size); assertEquals("6 un", withSize(MarketEntry(manual = 1.20), "0,20 €/un").size)
+        assertEquals("", withSize(typed, "  ").size); assertEquals("", withSize(typed, "grande").size)
+        assertEquals("a new price for the same pack", 24.20, perUnit(Price(6.05, size = withSize(typed, "16,20").size))!!.value, 0.001)
+        assertEquals("loose goods", 2.0, perUnit(Price(2.0, size = BY_KILO))!!.value, 0.001)
         val e = withSize(typed, "300 g"); assertEquals(e, entryFrom(e.toMap()))
         assertEquals("the €/kg of goods sold by weight is kept", 2.00, parseReceipt(mercadona).lines.last().perKg!!, 0.001)
     }

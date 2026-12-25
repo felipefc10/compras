@@ -38,10 +38,8 @@ data class MarketEntry(
     val filter: String = "",
     val best: Product? = null,
     val manual: Double? = null,
-    /** What [manual] buys, so it can be compared by kilo: a pack size ("200 g"), or the price per [unit] on the shelf label. */
+    /** What [manual] buys ("200 g"), so it can be compared by kilo. */
     val size: String = "",
-    val unitPrice: Double? = null,
-    val unit: String? = null,
     val checkedAt: Long = 0,
 )
 
@@ -126,7 +124,7 @@ fun productFrom(m: Map<*, *>): Product = Product(
 fun MarketEntry.toMap(): Map<String, Any?> = mapOf(
     "mode" to if (mode == Mode.CHEAPEST) "cheapest" else "pick",
     "picks" to picks.map { it.toMap() }, "term" to term, "filter" to filter,
-    "best" to best?.toMap(), "manual" to manual, "size" to size, "unitPrice" to unitPrice, "unit" to unit, "checkedAt" to checkedAt,
+    "best" to best?.toMap(), "manual" to manual, "size" to size, "checkedAt" to checkedAt,
 )
 
 fun entryFrom(m: Map<*, *>): MarketEntry = MarketEntry(
@@ -134,7 +132,7 @@ fun entryFrom(m: Map<*, *>): MarketEntry = MarketEntry(
     picks = (m["picks"] as? List<*>)?.mapNotNull { (it as? Map<*, *>)?.let(::productFrom) } ?: emptyList(),
     term = m["term"].str(), filter = m["filter"].str(),
     best = (m["best"] as? Map<*, *>)?.let(::productFrom),
-    manual = m["manual"].dbl(), size = m["size"].str(), unitPrice = m["unitPrice"].dbl(), unit = m["unit"] as? String, checkedAt = m["checkedAt"].lng(),
+    manual = m["manual"].dbl(), size = m["size"].str(), checkedAt = m["checkedAt"].lng(),
 )
 
 fun Item.toMap(): Map<String, Any?> = mapOf(

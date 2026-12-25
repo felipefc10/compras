@@ -737,9 +737,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun savePick(item: Item, market: Market, mode: Mode, picks: List<Product>, term: String, filter: String, best: Product?) {
         val cur = item.products[market.id]
         val entry = if (mode == Mode.CHEAPEST)
-            MarketEntry(Mode.CHEAPEST, term = term.trim(), filter = filter.trim(), best = best, manual = cur?.manual, size = cur?.size.orEmpty(), unitPrice = cur?.unitPrice, unit = cur?.unit, checkedAt = System.currentTimeMillis())
+            MarketEntry(Mode.CHEAPEST, term = term.trim(), filter = filter.trim(), best = best, manual = cur?.manual, size = cur?.size.orEmpty(), checkedAt = System.currentTimeMillis())
         else // checkedAt = 0: refresh right away, which also records each product's barcode
-            MarketEntry(Mode.PICK, picks = picks.map { it.copy(qty = packQty(it)) }, manual = cur?.manual, size = cur?.size.orEmpty(), unitPrice = cur?.unitPrice, unit = cur?.unit, checkedAt = 0)
+            MarketEntry(Mode.PICK, picks = picks.map { it.copy(qty = packQty(it)) }, manual = cur?.manual, size = cur?.size.orEmpty(), checkedAt = 0)
         val products = item.products + (market.id to entry)
         val markets = if (market.id in item.markets) item.markets else item.markets + market.id
         patch(item.id, mapOf("products" to products.mapValues { it.value.toMap() }, "markets" to markets))
@@ -849,7 +849,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // Where prices can't be fetched, the receipt is the price.
                 if (marketId !in Stores.ONLINE) {
                     val cur = item.products[marketId] ?: MarketEntry()
-                    f["products"] = (item.products + (marketId to cur.copy(manual = packPrice))).mapValues { it.value.toMap() }
+                    f["products"] = (item.products + (marketId to cur.copy(manual = packPrice, size = cur.size.takeIf { it != pt.felipe.compras.logic.BY_KILO }.orEmpty()))).mapValues { it.value.toMap() }
                     if (marketId !in item.markets) f["markets"] = item.markets + marketId
                 }
             }
@@ -857,14 +857,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val kilo = rs.takeIf { l -> l.all { it.weighed } }?.map { it.perKg }?.distinct()?.singleOrNull()
             if (marketId != null && kilo != null && marketId !in Stores.ONLINE) {
                 val cur = item.products[marketId] ?: MarketEntry()
-                f["products"] = (item.products + (marketId to cur.copy(manual = kilo, size = "", unitPrice = kilo, unit = "kg"))).mapValues { it.value.toMap() }
+                f["products"] = (item.products + (marketId to cur.copy(manual = kilo, size = pt.felipe.compras.logic.BY_KILO))).mapValues { it.value.toMap() }
                 if (marketId !in item.markets) f["markets"] = item.markets + marketId
             }
             iid to f
         }
         // A receipt name now given to another item is forgotten by the item that had learned it, so it isn't matched there again.
         val unlearn = items().filter { it.id !in byItem }.mapNotNull { other ->
-            val keep = other.aliases.filter { learned[it] == null && learned[pt.felipe.compras.logic.receiptName(it)] == null }
+            val keep = other.aliases.filter { learned[it] == null }
             if (keep.size == other.aliases.size) null else other.id to mapOf<String, Any?>("aliases" to keep)
         }
         if (patches.isNotEmpty()) repo.patchMany(id, patches + unlearn)

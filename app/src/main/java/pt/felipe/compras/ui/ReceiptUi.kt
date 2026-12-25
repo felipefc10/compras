@@ -237,7 +237,7 @@ fun ReadingDialog(onCancel: (() -> Unit)?) {
 }
 
 /** One receipt line under review. */
-private class Row(val text: String, itemId: String?, qty: Int, price: Double, val weighed: Boolean, val perKg: Double?, include: Boolean, val how: Match) {
+private class Row(val text: String, itemId: String?, qty: Int, price: Double, val weighed: Boolean, perKg: Double?, include: Boolean, val how: Match) {
     var itemId by mutableStateOf(itemId)
     /** What the line cost in all. */
     var price by mutableStateOf(price)
@@ -248,7 +248,10 @@ private class Row(val text: String, itemId: String?, qty: Int, price: Double, va
         get() = packs
         set(n) { packs = n; typed?.let { price = Math.round(it * n * 100) / 100.0 } }
     val each get() = price / packs.coerceAtLeast(1)
-    fun typeEach(v: Double) { typed = v; qty = packs }
+    /** The price per kilo of a loose product, until you correct its price: then the receipt's was read wrong. */
+    var perKg = perKg
+        private set
+    fun typeEach(v: Double) { typed = v; qty = packs; perKg = null }
     var include by mutableStateOf(include)
 }
 

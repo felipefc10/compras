@@ -107,7 +107,8 @@ private fun mergeEntry(a: MarketEntry?, b: MarketEntry?): MarketEntry? {
     if (a.mode == Mode.CHEAPEST) return a
     if (b.mode == Mode.CHEAPEST && a.picks.isEmpty()) return b
     val picks = (a.picks + b.picks).distinctBy { it.id.ifBlank { it.name } }
-    return a.copy(picks = picks, manual = a.manual ?: b.manual, checkedAt = minOf(a.checkedAt, b.checkedAt))
+    val typed = if (a.manual != null) a else b // the price and what it buys go together
+    return a.copy(picks = picks, manual = typed.manual, size = typed.size, checkedAt = minOf(a.checkedAt, b.checkedAt))
 }
 
 /**
